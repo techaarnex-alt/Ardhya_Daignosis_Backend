@@ -71,7 +71,7 @@ const getTests = async (laboratoryId, query = {}) => {
 
   const [rawTests, total] = await Promise.all([
     Test.find(filter)
-      .sort({ category: 1, name: 1, investigation: 1 })
+      .sort({ category: 1, name: 1, investigation: 1, _id: 1 })
       .skip(skip)
       .limit(limit)
       .lean(),

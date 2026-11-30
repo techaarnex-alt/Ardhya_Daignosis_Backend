@@ -621,7 +621,8 @@ const updateResults = async (laboratoryId, reportId, itemsInput = [], actor = nu
       repItem.isOutOfRange = checkOutOfRange(
         repItem.value,
         repItem.rangeSnapshot,
-        repItem.alertableSnapshot
+        repItem.alertableSnapshot,
+        report.patientSnapshot?.gender
       );
     }
   }
@@ -747,7 +748,8 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
         repItem.isOutOfRange = checkOutOfRange(
           repItem.value,
           repItem.rangeSnapshot,
-          repItem.alertableSnapshot
+          repItem.alertableSnapshot,
+          report.patientSnapshot?.gender
         );
       }
     }
@@ -813,7 +815,8 @@ const finalizeReport = async (laboratoryId, reportId, data = {}, actor = null, r
         repItem.isOutOfRange = checkOutOfRange(
           repItem.value,
           repItem.rangeSnapshot,
-          repItem.alertableSnapshot
+          repItem.alertableSnapshot,
+          report.patientSnapshot?.gender
         );
       }
     }
