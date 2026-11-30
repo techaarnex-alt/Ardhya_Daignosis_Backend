@@ -4,6 +4,44 @@ const Report = require('../models/Report');
 const Invoice = require('../models/Invoice');
 const { REPORT_STATUS } = require('../constants/status');
 
+const getReportReadyNotifications = (laboratoryId) =>
+  Report.aggregate([
+    {
+      $match: {
+        laboratoryId: new mongoose.Types.ObjectId(String(laboratoryId)),
+        status: REPORT_STATUS.FINAL,
+        finalisedAt: { $type: 'date' },
+        'items.0': { $exists: true },
+        items: { $not: { $elemMatch: { value: { $not: /\S/ } } } },
+      },
+    },
+    { $sort: { finalisedAt: -1, _id: -1 } },
+    {
+      $lookup: {
+        from: Patient.collection.name,
+        localField: 'patientId',
+        foreignField: '_id',
+        pipeline: [{
+          $match: {
+            laboratoryId: new mongoose.Types.ObjectId(String(laboratoryId)),
+            onlineReportRequested: true,
+            isActive: true,
+          },
+        }, { $project: { title: 1, name: 1 } }],
+        as: 'patient',
+      },
+    },
+    { $unwind: '$patient' },
+    { $limit: 50 },
+    {
+      $project: {
+        reportNumber: 1,
+        finalisedAt: 1,
+        patientName: { $trim: { input: { $concat: [{ $ifNull: ['$patient.title', ''] }, ' ', '$patient.name'] } } },
+      },
+    },
+  ]);
+
 const getDashboardStats = async (laboratoryId) => {
   const labObjectId = new mongoose.Types.ObjectId(String(laboratoryId));
 
@@ -67,4 +105,5 @@ const getDashboardStats = async (laboratoryId) => {
 
 module.exports = {
   getDashboardStats,
+  getReportReadyNotifications,
 };

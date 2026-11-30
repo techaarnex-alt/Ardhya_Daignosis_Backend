@@ -54,7 +54,7 @@ const getReports = async (laboratoryId, query = {}) => {
   const [reports, total] = await Promise.all([
     Report.find(filter)
       .populate('finalisedBy', 'name role')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .lean({ virtuals: true }),
@@ -833,6 +833,7 @@ const finalizeReport = async (laboratoryId, reportId, data = {}, actor = null, r
 
   const beforeJson = report.toObject();
 
+  report.$where = { status: report.status };
   report.status = REPORT_STATUS.FINAL;
   report.finalisedAt = new Date();
   report.finalisedBy = actor?._id || null;
@@ -842,7 +843,14 @@ const finalizeReport = async (laboratoryId, reportId, data = {}, actor = null, r
     year: 'numeric',
   }).format(new Date());
 
-  await report.save();
+  try {
+    await report.save();
+  } catch (error) {
+    if (error instanceof mongoose.Error.DocumentNotFoundError || error instanceof mongoose.Error.VersionError) {
+      throw ApiError.conflict('Report changed before it could be finalised. Refresh and try again.');
+    }
+    throw error;
+  }
 
   await logAuditEvent({
     laboratoryId,

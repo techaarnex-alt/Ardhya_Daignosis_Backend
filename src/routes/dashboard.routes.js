@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const dashboardController = require('../controllers/dashboard.controller');
-const { authenticate } = require('../middlewares/auth');
+const { authenticate, authorize } = require('../middlewares/auth');
+const { ROLES } = require('../constants/roles');
 
 /**
  * @openapi
@@ -22,5 +23,11 @@ const { authenticate } = require('../middlewares/auth');
  *               $ref: '#/components/schemas/StandardSuccessResponse'
  */
 router.get('/stats', authenticate, dashboardController.getStats);
+router.get(
+  '/report-notifications',
+  authenticate,
+  authorize(ROLES.ADMINISTRATOR, ROLES.RECEPTIONIST, ROLES.TECHNICIAN, ROLES.PATHOLOGIST),
+  dashboardController.getReportReadyNotifications
+);
 
 module.exports = router;

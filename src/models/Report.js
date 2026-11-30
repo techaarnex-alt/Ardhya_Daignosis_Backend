@@ -174,6 +174,7 @@ const reportSchema = new mongoose.Schema(
 
 reportSchema.index({ laboratoryId: 1, reportNumber: 1 }, { unique: true });
 reportSchema.index({ laboratoryId: 1, status: 1 });
+reportSchema.index({ laboratoryId: 1, status: 1, finalisedAt: -1, _id: -1 });
 reportSchema.index({ laboratoryId: 1, createdAt: -1 });
 reportSchema.index({ laboratoryId: 1, doctorId: 1, createdAt: -1 });
 
