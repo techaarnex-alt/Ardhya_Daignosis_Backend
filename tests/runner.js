@@ -15,6 +15,7 @@ const runTests = async () => {
   let doctorId = '';
   let testId = '';
   let reportId = '';
+  let reportItems = [];
   let invoiceId = '';
 
   let passed = 0;
@@ -194,6 +195,7 @@ const runTests = async () => {
 
       patientId = res.body.data.patient._id;
       reportId = res.body.data.report._id;
+      reportItems = res.body.data.report.items;
     });
 
     await test('14. GET /api/v1/patients/:id - Demographics & Report History', async () => {
@@ -213,14 +215,14 @@ const runTests = async () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .send({
           items: [
-            { testName: 'Haemoglobin', value: '11.2', unit: 'g/dL', referenceRange: '12.00–15.00' },
-            { testName: 'Platelet Count', value: '250', unit: 'thou/mm³', referenceRange: '150.00–410.00' },
+            { reportItemId: reportItems.find((item) => /ha?emoglobin/i.test(item.testNameSnapshot))._id, value: '11.2', unit: 'g/dL', referenceRange: '12.00–15.00' },
+            { reportItemId: reportItems.find((item) => item.testNameSnapshot === 'Platelet Count')._id, value: '250', unit: 'thou/mm³', referenceRange: '150.00–410.00' },
           ],
         });
 
       assert.strictEqual(res.status, 200);
       assert.strictEqual(res.body.data.status, 'Draft');
-      const hb = res.body.data.items.find((i) => i.testNameSnapshot === 'Haemoglobin');
+      const hb = res.body.data.items.find((i) => /ha?emoglobin/i.test(i.testNameSnapshot));
       assert.strictEqual(hb.value, '11.2');
       assert.strictEqual(hb.isOutOfRange, true); // 11.2 is below 12.00
     });

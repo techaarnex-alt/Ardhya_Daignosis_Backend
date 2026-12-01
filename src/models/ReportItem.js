@@ -97,6 +97,22 @@ const reportItemSchema = new mongoose.Schema(
       type: String,
       default: 'numeric',
     },
+    resultConfig: Object,
+    formulaSnapshot: Object,
+    calculation: Object,
+    calculationSourceSelections: Object,
+    specimenContext: {
+      type: new mongoose.Schema({
+        specimenId: String, specimenType: String, collectedAt: String, method: String,
+        recordedBy: mongoose.Schema.Types.ObjectId, recordedAt: Date,
+      }, { _id: false }),
+      default: undefined,
+    },
+    calculationOverride: Object,
+    calculationOverrideHistory: { type: [Object], default: undefined },
+    selectedOptions: { type: Array, default: undefined },
+    resultDisplay: String,
+    resultFlag: String,
     optional: {
       type: Boolean,
       default: false,

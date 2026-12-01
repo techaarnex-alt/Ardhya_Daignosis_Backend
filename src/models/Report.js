@@ -97,6 +97,20 @@ const reportSchema = new mongoose.Schema(
       default: [],
     },
     items: [reportItemSchema],
+    calculationInputs: {
+      type: [new mongoose.Schema({
+        outputItemId: { type: mongoose.Schema.Types.ObjectId, required: true },
+        variable: { type: String, required: true },
+        value: { type: String, required: true },
+        unit: { type: String, default: '' },
+        specimenContext: {
+          specimenId: String, specimenType: String, collectedAt: String, method: String,
+        },
+        recordedBy: mongoose.Schema.Types.ObjectId,
+        recordedAt: Date,
+      })],
+      default: undefined,
+    },
     bookedServices: [
       {
         serviceId: { type: String },
@@ -147,6 +161,7 @@ const reportSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    finalizedRevisions: { type: [Object], default: () => [] },
     reopenedAt: {
       type: Date,
       default: null,
@@ -167,6 +182,7 @@ const reportSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    optimisticConcurrency: true,
     toJSON: { virtuals: true },
     toObject: { virtuals: true },
   }

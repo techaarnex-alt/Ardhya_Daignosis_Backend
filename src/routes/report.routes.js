@@ -6,6 +6,7 @@ const validateRequest = require('../middlewares/validate');
 const { ROLES } = require('../constants/roles');
 const {
   createReportSchema,
+  calculationInputsSchema,
   updateResultsSchema,
   finalizeReportSchema,
   reopenReportSchema,
@@ -254,5 +255,22 @@ router.post(
   validateRequest(documentRequestSchema),
   reportController.requestDocument
 );
+
+router.post('/:id/results/preview', authenticate,
+  authorize(ROLES.ADMINISTRATOR, ROLES.TECHNICIAN, ROLES.PATHOLOGIST),
+  validateRequest(updateResultsSchema), reportController.previewResults);
+
+router.post('/:id/results/apply-approved-formulas', authenticate,
+  authorize(ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST, ROLES.TECHNICIAN),
+  validateRequest(require('joi').object({ expectedVersion: require('joi').number().integer().positive().required() })),
+  reportController.applyApprovedFormulas);
+
+router.get('/:id/results/formula-previews', authenticate,
+  authorize(ROLES.ADMINISTRATOR, ROLES.TECHNICIAN, ROLES.PATHOLOGIST),
+  reportController.getFormulaPreviews);
+
+router.patch('/:id/results/calculation-inputs', authenticate,
+  authorize(ROLES.ADMINISTRATOR, ROLES.TECHNICIAN, ROLES.PATHOLOGIST),
+  validateRequest(calculationInputsSchema), reportController.saveCalculationInputs);
 
 module.exports = router;

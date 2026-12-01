@@ -222,6 +222,59 @@ const swaggerOptions = {
 
 const swaggerSpec = swaggerJsDoc(swaggerOptions);
 
+const clinicalPaths = {
+  '/reports/{id}/results/calculation-inputs': { patch: 'Save verified specimen and measured formula inputs' },
+  '/result-option-templates': { get: 'List laboratory and shared result option templates' },
+  '/formulas/{id}/import-draft': { post: 'Import a seed record as an inactive laboratory draft' },
+  '/formulas': { get: 'List laboratory formulas', post: 'Create a formula draft' },
+  '/formulas/validate': { post: 'Validate a draft expression' },
+  '/formulas/preview': { post: 'Preview a draft using synthetic inputs' },
+  '/formulas/{id}': { get: 'Read a formula', patch: 'Create a draft revision' },
+  '/formulas/{id}/validate': { post: 'Validate a formula revision' },
+  '/formulas/{id}/preview': { post: 'Preview a formula revision' },
+  '/formulas/{id}/approve': { post: 'Approve a revision as administrator or pathologist' },
+  '/formulas/{id}/activate': { post: 'Activate an approved revision as administrator or pathologist' },
+  '/formulas/{id}/deactivate': { post: 'Deactivate the current revision for future bookings' },
+  '/formulas/{id}/versions': { get: 'List formula revisions' },
+  '/formulas/{id}/usages': { get: 'List laboratory parameter assignments' },
+  '/formulas/{id}/restore': { post: 'Restore an approved version as a new draft' },
+  '/reports/{id}/results/preview': { post: 'Recalculate draft observations without saving' },
+};
+const parameter = '/test-catalogue/tests/{testId}/parameters/{paramId}';
+clinicalPaths[parameter + '/dependency-candidates'] = { get: 'Search compatible catalogue dependency identities' };
+clinicalPaths[parameter + '/configuration-draft'] = { patch: 'Save result type and formula assignment together' };
+clinicalPaths[parameter + '/result-config'] = { get: 'Read result configuration', patch: 'Save a result configuration draft' };
+clinicalPaths[parameter + '/formula-config'] = { get: 'Read an assignment', patch: 'Save a formula assignment draft' };
+clinicalPaths[parameter + '/approve-config'] = { post: 'Approve a saved configuration as administrator or pathologist' };
+clinicalPaths[parameter + '/result-options'] = { get: 'List result options', post: 'Add a result option' };
+clinicalPaths[parameter + '/result-options/{optionId}'] = { patch: 'Edit a result option', delete: 'Deactivate a result option' };
+clinicalPaths[parameter + '/result-options/reorder'] = { put: 'Reorder result options' };
+for (const [route, methods] of Object.entries(clinicalPaths)) {
+  swaggerSpec.paths['/api/v1' + route] = Object.fromEntries(Object.entries(methods).map(([method, summary]) => [
+    method,
+    {
+      summary,
+      tags: [route.startsWith('/formulas') ? 'Formulas' : route.startsWith('/reports') ? 'Reports' : 'Test Catalogue'],
+      security: [{ bearerAuth: [] }],
+      parameters: [...route.matchAll(/\{(\w+)\}/g)].map(([, name]) =>
+        ({ name, in: 'path', required: true, schema: { type: 'string' } })),
+      ...(method === 'get' ? {} : { requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { type: 'object' } } },
+      } }),
+      responses: {
+        200: { description: 'Successful request with a data envelope' },
+        400: { description: 'Validation error' },
+        401: { description: 'Authentication required' },
+        403: { description: 'Role or laboratory access denied' },
+        404: { description: 'Record unavailable' },
+        409: { description: 'Revision or status conflict' },
+        422: { description: 'Clinical validation failed' },
+      },
+    },
+  ]));
+}
+
 module.exports = {
   swaggerOptions,
   swaggerSpec,

@@ -22,6 +22,8 @@ router.use('/doctors', doctorRoutes);
 router.use('/tests', testRoutes);
 router.use('/test-groups', testGroupRoutes);
 router.use('/test-catalogue', testCatalogueRoutes);
+router.use('/result-option-templates', require('./resultOptionTemplate.routes'));
+router.use('/formulas', require('./formula.routes'));
 router.use('/reports', reportRoutes);
 router.use('/documents', documentRoutes);
 router.use('/laboratory', laboratoryRoutes);

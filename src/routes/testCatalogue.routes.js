@@ -84,4 +84,6 @@ router.get('/categories/:category/tests', authenticate, testCatalogueController.
 // Default fallback list for root or all
 router.get('/tests', authenticate, testCatalogueController.getCategoryTests);
 
+router.use('/tests/:testId/parameters/:paramId', require('./parameterConfiguration.routes'));
+
 module.exports = router;

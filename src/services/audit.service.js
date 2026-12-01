@@ -39,6 +39,7 @@ const logAuditEvent = async ({
       await AuditEvent.create(auditData);
     }
   } catch (error) {
+    if (session) throw error;
     logger.error(`Failed to record audit event for ${entityType} ${entityId}:`, error);
   }
 };

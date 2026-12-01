@@ -1,3 +1,4 @@
+const { loadLinkedMasters, resolveParameterUnit, referenceId, parameterId } = require('./catalogueParameters.service');
 const mongoose = require('mongoose');
 const TestGroup = require('../models/TestGroup');
 const Test = require('../models/Test');
@@ -250,30 +251,21 @@ const getTestById = async (laboratoryId, testId) => {
 
   // Populate parameter links from `tests` collection
   const parameters = Array.isArray(foundTest.parameters) ? [...foundTest.parameters] : [];
-  const testIdsToFetch = parameters
-    .map((p) => p.testId ? (p.testId.$oid || p.testId) : null)
-    .filter((id) => id && mongoose.isValidObjectId(id));
-
-  let linkedTestsMap = new Map();
-  if (testIdsToFetch.length > 0) {
-    const linkedRecords = await Test.find({ _id: { $in: testIdsToFetch } }).lean();
-    linkedRecords.forEach((rec) => {
-      linkedTestsMap.set(String(rec._id), rec);
-    });
-  }
+  const linkedTestsMap = await loadLinkedMasters(laboratoryId, parameters.map((parameter) => parameter.testId));
 
   const populatedParameters = parameters.map((p, idx) => {
-    const linkedId = p.testId ? String(p.testId.$oid || p.testId) : null;
+    const linkedId = referenceId(p.testId) || null;
     const linkedDoc = linkedId ? linkedTestsMap.get(linkedId) : null;
 
     return {
-      id: String(p.id || p._id || idx + 1),
+      id: parameterId(p) || String(idx + 1),
       _id: String(p._id || p.id || idx + 1),
       order: p.order !== undefined ? p.order : idx + 1,
       name: p.name || linkedDoc?.name || '',
       testId: linkedId,
       status: p.status || (linkedDoc ? 'linked' : 'unlinked'),
-      unit: p.unit || linkedDoc?.unit || '',
+      unit: resolveParameterUnit(p.unit, linkedDoc?.unit),
+      unitOverride: p.unit || '',
       referenceRange: p.referenceRange || linkedDoc?.referenceRange || '',
       rate: p.rate !== undefined ? p.rate : (linkedDoc?.rate || 0),
       defaultResult: p.defaultResult || '',

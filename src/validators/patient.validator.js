@@ -27,6 +27,7 @@ const createPatientSchema = Joi.object({
   reportedOn: Joi.string().trim().allow('').default(''),
   // Optional atomic report creation fields
   testGroupIds: Joi.array().items(Joi.string().trim()).default([]),
+  bookableTestIds: Joi.array().items(Joi.string().trim()).default([]),
   testIds: Joi.array().items(Joi.string().trim()).default([]),
   tests: Joi.array().items(Joi.string().trim()).default([]),
   testGroups: Joi.array().items(Joi.string().trim()).default([]),

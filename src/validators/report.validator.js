@@ -19,17 +19,21 @@ const createReportSchema = Joi.object({
 });
 
 const resultItemSchema = Joi.object({
-  reportItemId: Joi.string().trim().allow(null, ''),
+  reportItemId: Joi.string().hex().length(24).required(),
   bookedServiceId: Joi.string().trim().allow(null, ''),
   parameterDefId: Joi.string().trim().allow(null, ''),
   testName: Joi.string().trim(),
-  value: Joi.string().trim().allow('').default(''),
+  value: Joi.string().trim().allow(''),
+  override: Joi.object({ value: Joi.string().trim().min(1).max(100).required(),
+    reason: Joi.string().trim().min(5).max(1000).required() }),
+  optionIds: Joi.array().items(Joi.string().max(80)).max(100),
   unit: Joi.string().trim().allow(''),
   referenceRange: Joi.string().trim().allow(''),
   remark: Joi.string().trim().allow(''),
 });
 
 const updateResultsSchema = Joi.object({
+  expectedVersion: Joi.number().integer().positive(),
   items: Joi.array().items(resultItemSchema).required().messages({
     'any.required': 'Results items array is required',
   }),
@@ -88,7 +92,27 @@ const reorderReportItemsSchema = Joi.object({
     }),
 });
 
+const calculationInputsSchema = Joi.object({
+  expectedVersion: Joi.number().integer().positive().required(),
+  reportItemId: Joi.string().hex().length(24).required(),
+  specimenContext: Joi.object({
+    specimenId: Joi.string().trim().max(100).required(),
+    specimenType: Joi.string().trim().max(100).required(),
+    collectedAt: Joi.date().iso().required(),
+    method: Joi.string().trim().max(150).required(),
+  }).required(),
+  sourceSelections: Joi.array().max(24).items(Joi.object({
+    variable: Joi.string().pattern(/^[A-Za-z_][A-Za-z_0-9]*$/).max(32).required(),
+    reportItemId: Joi.string().hex().length(24).required(),
+  })).default([]),
+  inputs: Joi.array().max(24).items(Joi.object({
+    variable: Joi.string().max(32).required(),
+    value: Joi.number().required(),
+  })).default([]),
+});
+
 module.exports = {
+  calculationInputsSchema,
   createReportSchema,
   updateResultsSchema,
   finalizeReportSchema,
