@@ -5,7 +5,7 @@ const aliases = {
   mchc: ['Mean Cell Haemoglobin CON MCHC', 'Mean Corpuscular Hemoglobin Concentration MCHC'],
   anc: ['Absolute Neutrophil Count'],
   alc: ['Absolute Lymphocyte Count'],
-  aec: ['Absolute Eosinophil Count'],
+  aec: ['Absolute Eosinophil Count', 'Absolute Eosinophil Count (AEC)'],
   amc: ['Absolute Monocyte Count'],
   abc: ['Absolute Basophil Count'],
   nlr: ['Neutrophil Lymphocyte Ratio', 'Neutrophil to Lymphocyte Ratio'],

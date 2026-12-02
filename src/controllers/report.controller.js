@@ -99,7 +99,7 @@ const previewResults = catchAsync(async (req, res) => {
 
 const applyApprovedFormulas = catchAsync(async (req, res) => {
   const result = await reportService.applyApprovedFormulas(req.laboratoryId, req.params.id,
-    req.body.expectedVersion, req.user, req);
+    req.body.expectedVersion, req.user, req, req.body.refreshStale);
   return sendSuccess(res, 200, 'Approved formulas applied', result);
 });
 

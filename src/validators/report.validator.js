@@ -23,7 +23,10 @@ const resultItemSchema = Joi.object({
   bookedServiceId: Joi.string().trim().allow(null, ''),
   parameterDefId: Joi.string().trim().allow(null, ''),
   testName: Joi.string().trim(),
-  value: Joi.string().trim().allow(''),
+  value: Joi.alternatives().try(
+    Joi.string().trim().allow(''),
+    Joi.number().custom((val, helpers) => (Number.isFinite(val) ? String(val) : helpers.error('any.invalid')))
+  ),
   override: Joi.object({ value: Joi.string().trim().min(1).max(100).required(),
     reason: Joi.string().trim().min(5).max(1000).required() }),
   optionIds: Joi.array().items(Joi.string().max(80)).max(100),
@@ -95,12 +98,14 @@ const reorderReportItemsSchema = Joi.object({
 const calculationInputsSchema = Joi.object({
   expectedVersion: Joi.number().integer().positive().required(),
   reportItemId: Joi.string().hex().length(24).required(),
+  sameSpecimenItemIds: Joi.array().items(Joi.string().hex().length(24)).unique().max(100).default([]),
+  existingSpecimenRowId: Joi.string().hex().length(24),
   specimenContext: Joi.object({
     specimenId: Joi.string().trim().max(100).required(),
     specimenType: Joi.string().trim().max(100).required(),
     collectedAt: Joi.date().iso().required(),
     method: Joi.string().trim().max(150).required(),
-  }).required(),
+  }),
   sourceSelections: Joi.array().max(24).items(Joi.object({
     variable: Joi.string().pattern(/^[A-Za-z_][A-Za-z_0-9]*$/).max(32).required(),
     reportItemId: Joi.string().hex().length(24).required(),
@@ -109,7 +114,7 @@ const calculationInputsSchema = Joi.object({
     variable: Joi.string().max(32).required(),
     value: Joi.number().required(),
   })).default([]),
-});
+}).xor('specimenContext', 'existingSpecimenRowId');
 
 module.exports = {
   calculationInputsSchema,

@@ -1,30 +1,6 @@
 const { compile, evaluate, outputType, FormulaError } = require('../utils/formulaExpression');
 
-const aliases = {
-  'million/cumm': 'million/ul', 'million/mm3': 'million/ul', 'x106/ul': 'million/ul',
-  'cells/mm3': 'cells/ul', 'cells/cumm': 'cells/ul',
-  'thou/mm3': 'x103/ul', '10^3/ul': 'x103/ul', 'x10^3/ul': 'x103/ul',
-  'sec': 's', 'seconds': 's', 'years': 'years',
-};
-const normalizeUnit = (unit) => {
-  const key = String(unit ?? '').normalize('NFKC').toLowerCase().replace(/[\u00b5\u03bc]/g, 'u')
-    .replace(/\u00b3/g, '3').replace(/\u00b2/g, '2').replace(/\u00d7/g, 'x').replace(/[\u2044\u2215]/g, '/').replace(/[\s\u200b-\u200f\ufeff]/g, '');
-  return Object.hasOwn(aliases, key) ? aliases[key] : key;
-};
-const convert = (value, source, target, dependency) => {
-  const from = normalizeUnit(source);
-  const to = normalizeUnit(target);
-  if (from === to) return value;
-  if (from === 'x103/ul' && to === 'cells/ul') return value * 1000;
-  if (from === 'cells/ul' && to === 'x103/ul') return value / 1000;
-  if (dependency.conversion === 'creatinine' && from === 'umol/l' && to === 'mg/dl') return value / 88.4;
-  if (dependency.conversion === 'urine-mass') {
-    const factors = { 'mg/l': 1, 'mg/dl': 10, 'g/l': 1000, 'g/dl': 10000 };
-    if (Object.hasOwn(factors, from) && Object.hasOwn(factors, to)) return value * factors[from] / factors[to];
-  }
-  throw new FormulaError('INVALID_UNIT', 'Incompatible unit for ' + dependency.variable +
-    ': actual ' + (source || '(missing)') + ', expected ' + (target || '(unitless)') + '.');
-};
+const { normalizeUnit, convert, outputUnitFor, outputPrecisionFor, convertFormulaOutput } = require('../utils/formulaUnits');
 
 const validateDefinition = (definition) => {
   const variables = definition.dependencies.map(({ variable }) => variable);
@@ -40,7 +16,7 @@ const validateDefinition = (definition) => {
   return { expression, rules };
 };
 
-const calculate = (definition, inputs) => {
+const calculate = (definition, inputs, { targetUnit, outputDecimalPlaces } = {}) => {
   try {
     const { expression, rules } = validateDefinition(definition);
     const values = Object.create(null);
@@ -77,12 +53,17 @@ const calculate = (definition, inputs) => {
     if (definition.outputType === 'category' ? typeof raw !== 'string' : !Number.isFinite(raw)) {
       throw new FormulaError('INVALID_INPUT', 'Unexpected output type.');
     }
-    const value = typeof raw === 'number' ? raw.toFixed(definition.decimalPlaces) : raw;
-    return { status: 'CALCULATED', raw, value, unit: definition.outputUnit };
+    const targetRaw = convertFormulaOutput(raw, definition, targetUnit);
+    if (typeof targetRaw === 'number' && !Number.isFinite(targetRaw)) {
+      throw new FormulaError('INVALID_INPUT', 'Converted output is not finite.');
+    }
+    const precision = outputDecimalPlaces ?? outputPrecisionFor(definition, targetUnit);
+    const value = typeof targetRaw === 'number' ? targetRaw.toFixed(precision) : targetRaw;
+    return { status: 'CALCULATED', raw: targetRaw, value, unit: outputUnitFor(definition, targetUnit) };
   } catch (error) {
     if (!(error instanceof FormulaError)) throw error;
     return { status: error.status, message: error.message, value: '' };
   }
 };
 
-module.exports = { calculate, validateDefinition, normalizeUnit, convert };
+module.exports = { calculate, validateDefinition, normalizeUnit, convert, convertFormulaOutput, outputPrecisionFor };

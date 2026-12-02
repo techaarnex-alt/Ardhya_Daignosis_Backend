@@ -1,5 +1,6 @@
 const { listDependencyCandidates } = require('../services/dependencyCandidates.service');
 const { parameterId, withEffectiveParameterUnits } = require('../services/catalogueParameters.service');
+const { aliasesForDependency, normalizeClinicalName } = require('../utils/formulaDependency');
 const { matchFormulaTarget } = require('../utils/formulaTargets');
 const router = require('express').Router({ mergeParams: true });
 const Joi = require('joi');
@@ -16,7 +17,7 @@ const ApiError = require('../utils/ApiError');
 const { ROLES } = require('../constants/roles');
 const { sendSuccess } = require('../utils/response');
 const { logAuditEvent } = require('../services/audit.service');
-const { normalizeUnit, convert } = require('../services/formula.service');
+const { convert, convertFormulaOutput, outputPrecisionFor } = require('../services/formula.service');
 
 const option = Joi.object({
   id: Joi.string().hex().length(24),
@@ -35,6 +36,7 @@ const result = Joi.object({
 const formula = Joi.object({
   formulaId: Joi.string().hex().length(24).required(),
   version: Joi.number().integer().positive().required(),
+  outputDecimalPlaces: Joi.number().integer().min(0).max(10),
   bindings: Joi.array().max(24).items(Joi.object({
     variable: Joi.string().pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).required(),
     sourceType: Joi.string().valid('local', 'master', 'cross-service', 'required-measurement'),
@@ -121,16 +123,15 @@ const setOptions = (draft, options) => {
 const newId = () => new mongoose.Types.ObjectId().toString();
 
 router.get('/result-config', read((config) => config || null));
-const inputAliases = {
-  hb: ['hb', 'haemoglobin', 'hemoglobin'],
-  rbc: ['rbc', 'rbccount', 'totalrbccount'],
-  hct: ['hct', 'hematocrithct', 'haematocrithct', 'hematocritvaluehct', 'packedcellvolumepcv', 'pcv'],
-  serumUrea: ['urea', 'serumurea', 'bloodurea', 'ureaserum', 'ureablood'],
-  urea: ['urea', 'serumurea', 'bloodurea', 'ureaserum', 'ureablood'],
-  patientPT: ['pt', 'patientpt', 'prothrombintime', 'prothrombintimept', 'patientprothrombintime'],
-  pt: ['pt', 'patientpt', 'prothrombintime', 'prothrombintimept', 'patientprothrombintime'],
-};
-const normalizeName = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function targetUnitError(definition, unit) {
+  try {
+    convertFormulaOutput(1, definition, unit);
+    return null;
+  } catch (error) {
+    if (error.status !== 'INVALID_UNIT') throw error;
+    return error.message;
+  }
+}
 router.get('/formula-suggestions', read(async (_, req, target) => {
   const formulas = await Formula.find({
     laboratoryId: req.laboratoryId, activeVersion: { $ne: null }, 'versions.0': { $exists: true },
@@ -144,22 +145,44 @@ router.get('/formula-suggestions', read(async (_, req, target) => {
   const { formula, revision, definition } = match;
   const blockedReason = definition.requiredContext || ['egfr', 'uacr', 'urine-albumin-24h'].includes(formula.key)
     ? 'Verified collection metadata is required before this formula can be assigned.'
-    : target.parameter.unit && normalizeUnit(target.parameter.unit) !== normalizeUnit(definition.outputUnit)
-      ? 'The formula output unit does not match the catalogue parameter.' : null;
+    : targetUnitError(definition, target.parameter.unit);
   const bindings = [];
   for (const dependency of definition.dependencies) {
     if (dependency.source === 'constant') continue;
-    const aliases = inputAliases[dependency.variable] || [normalizeName(dependency.variable)];
+    const aliases = aliasesForDependency(dependency.variable);
     const matches = target.parameters.filter((parameter) => {
       const id = parameterId(parameter);
-      if (!id || id === req.params.paramId || !aliases.includes(normalizeName(parameter.name))) return false;
+      if (!id || id === req.params.paramId || !aliases.includes(normalizeClinicalName(parameter.name))) return false;
       try { convert(1, parameter.unit, dependency.requiredUnit, dependency); return true; }
       catch (error) { if (error.status !== 'INVALID_UNIT') throw error; return false; }
     });
-    if (matches.length !== 1) continue;
-    bindings.push({ variable: dependency.variable, parameterId: parameterId(matches[0]) });
+    if (matches.length === 1) {
+      bindings.push({ variable: dependency.variable, parameterId: parameterId(matches[0]) });
+      continue;
+    }
+    if (matches.length || blockedReason) continue;
+    const catalogue = await listDependencyCandidates(req.laboratoryId, dependency);
+    const crossServicePool = catalogue.filter((item) =>
+      item.sourceType === 'cross-service' &&
+      item.sourceTestId !== req.params.testId &&
+      item.compatible &&
+      aliases.includes(normalizeClinicalName(item.name))
+    );
+    const preferredCbc = ['anc', 'alc', 'amc', 'aec', 'abc'].includes(formula.key)
+      ? crossServicePool.filter((item) => /^(cbc|completebloodcount(?:cbc)?)$/.test(normalizeClinicalName(item.investigation)))
+      : [];
+    const selectedPool = preferredCbc.length === 1 ? preferredCbc : crossServicePool;
+    if (selectedPool.length === 1) {
+      bindings.push({
+        variable: dependency.variable,
+        sourceType: 'cross-service',
+        sourceTestId: selectedPool[0].sourceTestId,
+        parameterId: selectedPool[0].parameterId,
+      });
+    }
   }
   return { formulaId: String(formula._id), version: revision.number, bindings, blockedReason,
+    outputDecimalPlaces: outputPrecisionFor(definition, target.parameter.unit),
     missingInputs: definition.dependencies.filter((dependency) =>
       !bindings.some((binding) => binding.variable === dependency.variable)).map((dependency) => dependency.variable) };
 }));
@@ -266,9 +289,8 @@ async function validateFormula(req, assignment, target, session) {
       throw ApiError.badRequest(error.message + ' Parameter: ' + source.name + ' (' + parameterId(source) + ').');
     }
   }
-  if (target.parameter.unit && normalizeUnit(target.parameter.unit) !== normalizeUnit(version.definition.outputUnit)) {
-    throw ApiError.badRequest('Formula output unit does not match the target parameter.');
-  }
+  const unitError = targetUnitError(version.definition, target.parameter.unit);
+  if (unitError) throw ApiError.badRequest(unitError);
 }
 router.patch('/configuration-draft', ...write('CONFIGURATION_DRAFT', {
   result: result.required(), formula: formula.required(),

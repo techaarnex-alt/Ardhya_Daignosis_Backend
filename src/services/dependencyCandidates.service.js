@@ -1,6 +1,7 @@
 const Test = require('../models/Test');
 const TestGroup = require('../models/TestGroup');
-const { parameterId, referenceId, resolveParameterUnit } = require('./catalogueParameters.service');
+const { parameterId, resolveParameterUnit } = require('./catalogueParameters.service');
+const { selectorMatches, sameContext, referenceId } = require('../utils/formulaDependency');
 const { convert } = require('./formula.service');
 
 async function listDependencyCandidates(laboratoryId, dependency, search = '', session = null) {
@@ -40,19 +41,6 @@ async function listDependencyCandidates(laboratoryId, dependency, search = '', s
       return { ...entry, compatible: false, reason: error.message };
     }
   });
-}
-
-function selectorMatches(binding, candidate) {
-  if (binding.sourceType === 'master' || binding.sourceType === 'required-measurement') {
-    return String(candidate.testId || '') === binding.masterTestId;
-  }
-  return candidate.bookableTestId === binding.sourceTestId && candidate.parameterDefId === binding.parameterId;
-}
-
-function sameContext(a, b) {
-  return Boolean(a && b && ['specimenId', 'specimenType', 'collectedAt', 'method'].every(
-    (key) => a[key] && b[key] && String(a[key]) === String(b[key])
-  ));
 }
 
 module.exports = { listDependencyCandidates, selectorMatches, sameContext };

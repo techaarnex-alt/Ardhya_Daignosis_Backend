@@ -262,7 +262,8 @@ router.post('/:id/results/preview', authenticate,
 
 router.post('/:id/results/apply-approved-formulas', authenticate,
   authorize(ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST, ROLES.TECHNICIAN),
-  validateRequest(require('joi').object({ expectedVersion: require('joi').number().integer().positive().required() })),
+  validateRequest(require('joi').object({ expectedVersion: require('joi').number().integer().positive().required(),
+    refreshStale: require('joi').boolean().default(false) })),
   reportController.applyApprovedFormulas);
 
 router.get('/:id/results/formula-previews', authenticate,
