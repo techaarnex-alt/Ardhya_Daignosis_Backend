@@ -134,15 +134,22 @@ function targetUnitError(definition, unit) {
 }
 router.get('/formula-suggestions', read(async (_, req, target) => {
   const formulas = await Formula.find({
-    laboratoryId: req.laboratoryId, activeVersion: { $ne: null }, 'versions.0': { $exists: true },
+    laboratoryId: req.laboratoryId, 'versions.0': { $exists: true },
   }).lean();
-  const entries = formulas.flatMap((formula) => {
-    const revision = formula.versions.find((item) => item.approvedAt && item.number === formula.activeVersion);
-    return revision ? [{ key: formula.key, formula, revision, definition: revision.definition }] : [];
+  const entries = formulas.map((formula) => {
+    const active = formula.versions.find((item) => item.approvedAt && item.number === formula.activeVersion);
+    const revision = active || formula.versions.at(-1);
+    return { key: formula.key, formula, revision, active: Boolean(active), definition: revision.definition };
   });
-  const match = matchFormulaTarget(target.parameter.name, entries);
+  const match = matchFormulaTarget(target.parameter.name, entries.filter((entry) => entry.active)) ||
+    matchFormulaTarget(target.parameter.name, entries);
   if (!match) return null;
   const { formula, revision, definition } = match;
+  if (!match.active) return {
+    formulaId: String(formula._id), version: revision.number, bindings: [],
+    blockedReason: definition.name + ' needs an approved and enabled version before assignment.',
+    needsFormulaActivation: true,
+  };
   const blockedReason = definition.requiredContext || ['egfr', 'uacr', 'urine-albumin-24h'].includes(formula.key)
     ? 'Verified collection metadata is required before this formula can be assigned.'
     : targetUnitError(definition, target.parameter.unit);
@@ -178,6 +185,12 @@ router.get('/formula-suggestions', read(async (_, req, target) => {
         sourceType: 'cross-service',
         sourceTestId: selectedPool[0].sourceTestId,
         parameterId: selectedPool[0].parameterId,
+      });
+    } else if (!selectedPool.length) {
+      const masters = catalogue.filter((item) => item.sourceType === 'master' && item.masterTestId !== req.params.testId &&
+        item.compatible && aliases.includes(normalizeClinicalName(item.name)));
+      if (masters.length === 1) bindings.push({
+        variable: dependency.variable, sourceType: 'master', masterTestId: masters[0].masterTestId,
       });
     }
   }

@@ -41,9 +41,9 @@ const CLINICAL_DEPENDENCY_ALIASES = {
   tg: ['tg', 'triglycerides', 'triglyceride', 'serumtriglycerides'],
   triglycerides: ['tg', 'triglycerides', 'triglyceride', 'serumtriglycerides'],
   ldl: ['ldl', 'ldlcholesterol', 'ldlc', 'calculatedldlc', 'calculatedldlcholesterol', 'ldlcholesterolcalculated'],
-  tibc: ['tibc', 'totalironbindingcapacity', 'serumtibc'],
-  iron: ['iron', 'serumiron', 'siron'],
-  serumIron: ['iron', 'serumiron', 'siron'],
+  tibc: ['tibc', 'totalironbindingcapacity', 'totalironbindingcapacitytibc', 'tibctotalironbindingcapacity', 'serumtibc'],
+  iron: ['iron', 'serumiron', 'ironserum', 'siron'],
+  serumIron: ['iron', 'serumiron', 'ironserum', 'siron'],
 };
 
 function aliasesForDependency(variable, sourceName = '') {

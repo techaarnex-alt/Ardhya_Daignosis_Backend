@@ -29,7 +29,7 @@ const aliases = {
   'tg-hdl': ['TG/HDL Ratio', 'Triglycerides/HDL Ratio'],
   'non-hdl': ['Non-HDL Cholesterol'],
   uibc: ['Unsaturated Iron Binding Capacity'],
-  'transferrin-saturation': ['Transferrin Saturation Percent', 'Iron Saturation'],
+  'transferrin-saturation': ['Transferrin Saturation Percent', 'Iron Saturation', 'TSAT', 'Transferrin Saturation (TSAT)'],
 };
 const normalize = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
