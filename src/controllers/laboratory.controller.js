@@ -4,6 +4,10 @@ const laboratoryService = require('../services/laboratory.service');
 
 const getProfile = catchAsync(async (req, res) => {
   const lab = await laboratoryService.getLaboratoryProfile(req.laboratoryId);
+  res.set('Cache-Control', 'private, no-store');
+  if (!req.user?.isActive || !req.laboratoryId) {
+    delete lab.technicians;
+  }
   return sendSuccess(res, 200, 'Laboratory profile retrieved successfully', lab);
 });
 

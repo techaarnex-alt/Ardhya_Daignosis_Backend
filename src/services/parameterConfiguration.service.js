@@ -6,15 +6,18 @@ const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const { getResultFlag } = require('../utils/referenceRange');
 const { isDeepStrictEqual } = require('node:util');
+const { buildCatalogueLabFilter, buildLabClause } = require('../utils/catalogueLabScope');
 
 async function snapshotConfigurations(laboratoryId, rows, session, { formulasOnly = false, refreshStale = false } = {}) {
   const configs = await ParameterConfiguration.find({
     laboratoryId, testId: { $in: rows.flatMap((row) => [row.bookableTestId, row.testId].filter(Boolean).map(String)) }, approved: { $exists: true },
   }).session(session).lean();
   const byId = new Map(configs.map((config) => [JSON.stringify([config.testId, config.parameterId]), config.approved]));
-  const formulas = await Formula.find({
-    laboratoryId, _id: { $in: configs.map((config) => config.approved.formula?.formulaId).filter(Boolean) },
-  }).session(session).lean();
+  const formulas = await Formula.find(
+    buildCatalogueLabFilter(laboratoryId, {
+      _id: { $in: configs.map((config) => config.approved.formula?.formulaId).filter(Boolean) },
+    }, { includeNull: false })
+  ).session(session).lean();
   const byFormulaId = new Map(formulas.map((formula) => [String(formula._id), formula]));
   let applied = 0;
   for (const row of rows) {
@@ -117,8 +120,11 @@ async function getFormulaPreviews(laboratoryId, rows) {
   const candidates = rows.filter((row) => !row.formulaSnapshot && row.testNameSnapshot);
   if (!candidates.length) return {};
   const records = await Formula.find({
-    $or: [{ laboratoryId, 'versions.0': { $exists: true } },
-      { laboratoryId: null, status: 'draft', approvalStatus: 'pending', isActive: false, expression: { $type: 'string' } }],
+    $or: [
+      { ...buildLabClause(laboratoryId), 'versions.0': { $exists: true } },
+      { ...buildLabClause(laboratoryId), status: 'draft', approvalStatus: 'pending', isActive: false, expression: { $type: 'string' } },
+      { laboratoryId: null, status: 'draft', approvalStatus: 'pending', isActive: false, expression: { $type: 'string' } },
+    ],
   }).lean();
   const configurations = await ParameterConfiguration.find({ laboratoryId,
     testId: { $in: candidates.map((row) => row.bookableTestId).filter(Boolean) },

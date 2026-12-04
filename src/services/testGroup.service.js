@@ -3,16 +3,10 @@ const Test = require('../models/Test');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const { logAuditEvent } = require('./audit.service');
+const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
 
 const getTestGroups = async (laboratoryId) => {
-  const filter = {};
-  if (laboratoryId) {
-    filter.$or = [
-      { laboratoryId },
-      { laboratoryId: null },
-      { laboratoryId: { $exists: false } },
-    ];
-  }
+  const filter = buildCatalogueLabFilter(laboratoryId);
 
   // Do not filter out isActive: false so imported catalogs/groups are immediately returned
   const rawGroups = await TestGroup.find(filter)

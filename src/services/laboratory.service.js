@@ -3,10 +3,21 @@ const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const { logAuditEvent } = require('./audit.service');
 
+const findPrimaryLaboratory = async (lean = false) => {
+  const query = { isActive: true };
+  const preferred = await (lean
+    ? Laboratory.findOne({ ...query, code: { $ne: 'CCPL' } }).sort({ createdAt: 1 }).lean()
+    : Laboratory.findOne({ ...query, code: { $ne: 'CCPL' } }).sort({ createdAt: 1 }));
+  if (preferred) return preferred;
+  return lean
+    ? Laboratory.findOne(query).sort({ createdAt: 1 }).lean()
+    : Laboratory.findOne(query).sort({ createdAt: 1 });
+};
+
 const getLaboratoryProfile = async (laboratoryId) => {
-  let lab = await Laboratory.findById(laboratoryId).lean();
+  let lab = laboratoryId ? await Laboratory.findById(laboratoryId).lean() : null;
   if (!lab) {
-    lab = await Laboratory.findOne({ code: 'CCPL' }).lean();
+    lab = await findPrimaryLaboratory(true);
   }
   if (!lab) {
     throw ApiError.notFound('Laboratory profile not found', ERROR_CODES.NOT_FOUND);
@@ -15,9 +26,9 @@ const getLaboratoryProfile = async (laboratoryId) => {
 };
 
 const updateLaboratoryProfile = async (laboratoryId, data, actor = null, req = null) => {
-  let lab = await Laboratory.findById(laboratoryId);
+  let lab = laboratoryId ? await Laboratory.findById(laboratoryId) : null;
   if (!lab) {
-    lab = await Laboratory.findOne({ code: 'CCPL' });
+    lab = await findPrimaryLaboratory(false);
   }
   if (!lab) {
     throw ApiError.notFound('Laboratory profile not found', ERROR_CODES.NOT_FOUND);
@@ -27,11 +38,16 @@ const updateLaboratoryProfile = async (laboratoryId, data, actor = null, req = n
 
   const allowedFields = [
     'name',
+    'code',
+    'tagline',
     'address',
     'phones',
     'email',
     'medicalCertificate',
     'authorisedSignatory',
+    'signatory',
+    'technicians',
+    'services',
     'registrationDetails',
     'letterheadAssetUrl',
     'watermarkAssetUrl',

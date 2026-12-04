@@ -6,10 +6,11 @@ const Report = require('../models/Report');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const { logAuditEvent } = require('./audit.service');
+const { getLabCode, generateSequentialNumber } = require('../utils/labPrefix');
 
 const generatePatientNumber = async (laboratoryId, session = null) => {
-  const count = await Patient.countDocuments({ laboratoryId }).session(session);
-  return `CCPL-${String(count + 1).padStart(4, '0')}`;
+  const labCode = await getLabCode(laboratoryId, session);
+  return generateSequentialNumber(Patient, laboratoryId, 'patientNumber', `${labCode}-`, 4, session);
 };
 
 const getPatients = async (laboratoryId, query = {}) => {
@@ -210,8 +211,12 @@ const updatePatient = async (laboratoryId, id, data, actor = null, req = null) =
         'patientSnapshot.ageUnit': patient.ageUnit,
         'patientSnapshot.gender': patient.gender,
         'patientSnapshot.mobile': patient.mobile,
+        'patientSnapshot.email': patient.email,
         'patientSnapshot.address': patient.address,
+        'patientSnapshot.aadhaar': patient.aadhaar,
+        'patientSnapshot.patientHistory': patient.patientHistory,
         'patientSnapshot.sampleType': patient.sampleType,
+        'patientSnapshot.onlineReportRequested': patient.onlineReportRequested,
       },
     }
   );

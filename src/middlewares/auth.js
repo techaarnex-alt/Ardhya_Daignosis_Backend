@@ -4,13 +4,40 @@ const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const User = require('../models/User');
 
+const COOKIE_NAME = 'aradhya_token';
+
+const parseCookies = (cookieHeader = '') => {
+  const cookies = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch {
+      cookies[key] = val;
+    }
+  }
+  return cookies;
+};
+
+const extractToken = (req) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.split(' ')[1];
+    if (bearer && bearer !== 'null' && bearer !== 'undefined') return bearer;
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies[COOKIE_NAME]) return cookies[COOKIE_NAME];
+  return null;
+};
+
 const authenticate = async (req, res, next) => {
   try {
-    let token = null;
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.split(' ')[1];
-    }
+    const token = extractToken(req);
 
     if (!token) {
       return next(ApiError.unauthorized('Authentication token is required', ERROR_CODES.UNAUTHORIZED));
@@ -60,9 +87,8 @@ const authorize = (...allowedRoles) => {
 
 const optionalAuth = async (req, res, next) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
+    const token = extractToken(req);
+    if (token) {
       const decoded = jwt.verify(token, env.JWT_SECRET);
       const user = await User.findById(decoded.id);
       if (user && user.isActive) {
@@ -77,6 +103,8 @@ const optionalAuth = async (req, res, next) => {
 };
 
 module.exports = {
+  COOKIE_NAME,
+  extractToken,
   authenticate,
   authorize,
   optionalAuth,

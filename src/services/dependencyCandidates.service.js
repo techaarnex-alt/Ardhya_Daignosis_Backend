@@ -3,11 +3,12 @@ const TestGroup = require('../models/TestGroup');
 const { parameterId, resolveParameterUnit } = require('./catalogueParameters.service');
 const { selectorMatches, sameContext, referenceId } = require('../utils/formulaDependency');
 const { convert } = require('./formula.service');
+const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
 
 async function listDependencyCandidates(laboratoryId, dependency, search = '', session = null) {
-  const scope = { $or: [{ laboratoryId }, { laboratoryId: null }] };
-  const masters = await Test.find({ ...scope, isActive: { $ne: false } }).sort({ name: 1 }).session(session).lean();
-  const groups = await TestGroup.find({ ...scope, isActive: { $ne: false } }).sort({ laboratoryId: -1 }).session(session).lean();
+  const scope = buildCatalogueLabFilter(laboratoryId, { isActive: { $ne: false } });
+  const masters = await Test.find(scope).sort({ name: 1 }).session(session).lean();
+  const groups = await TestGroup.find(scope).sort({ laboratoryId: -1 }).session(session).lean();
   const byId = new Map(masters.map((master) => [String(master._id), master]));
   const entries = masters.map((master) => ({
     sourceType: 'master', masterTestId: String(master._id), name: master.name || master.investigation,

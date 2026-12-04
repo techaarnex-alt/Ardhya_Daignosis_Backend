@@ -17,7 +17,8 @@ const recordPaymentSchema = Joi.object({
   method: Joi.string().valid(...Object.values(PAYMENT_METHODS)).default(PAYMENT_METHODS.CASH),
   reference: Joi.string().trim().allow('').default(''),
   notes: Joi.string().trim().allow('').default(''),
-  discount: Joi.number().min(0).default(0),
+  discount: Joi.number().min(0),
+  total: Joi.number().min(0),
 });
 
 const queryInvoiceSchema = Joi.object({
@@ -26,6 +27,7 @@ const queryInvoiceSchema = Joi.object({
   status: Joi.string().valid(...Object.values(INVOICE_STATUS)),
   reportId: Joi.string().trim(),
   patientId: Joi.string().trim(),
+  search: Joi.string().trim().allow(''),
 });
 
 module.exports = {

@@ -26,10 +26,12 @@ const { REPORT_STATUS, DOCUMENT_TYPES } = require('../constants/status');
 const { ROLES } = require('../constants/roles');
 const { logAuditEvent } = require('./audit.service');
 const { sortTestsByCatalogueOrder } = require('../utils/catalogueOrder');
+const { getLabCode, generateSequentialNumber } = require('../utils/labPrefix');
+const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
 
 const generateReportNumber = async (laboratoryId, session = null) => {
-  const count = await Report.countDocuments({ laboratoryId }).session(session);
-  return `CCPL-R-${String(count + 1).padStart(4, '0')}`;
+  const labCode = await getLabCode(laboratoryId, session);
+  return generateSequentialNumber(Report, laboratoryId, 'reportNumber', `${labCode}-R-`, 4, session);
 };
 
 const actorObjectIdFor = (actor, report, laboratoryId) => {
@@ -130,13 +132,9 @@ const getReports = async (laboratoryId, query = {}) => {
     Report.countDocuments(filter),
   ]);
 
-  const groups = await TestGroup.find({
-    $or: [
-      { laboratoryId },
-      { laboratoryId: null },
-      { laboratoryId: { $exists: false } },
-    ],
-  }).sort({ order: 1, name: 1 }).lean();
+  const groups = await TestGroup.find(buildCatalogueLabFilter(laboratoryId))
+    .sort({ order: 1, name: 1 })
+    .lean();
 
   reports.forEach((report) => {
     if (report && Array.isArray(report.items)) {
@@ -146,6 +144,18 @@ const getReports = async (laboratoryId, query = {}) => {
         report.items = sortTestsByCatalogueOrder(report.items, groups);
       }
     }
+  });
+
+  const reportIds = reports.map((r) => r._id);
+  const invoices = reportIds.length > 0
+    ? await Invoice.find({ laboratoryId, reportId: { $in: reportIds } })
+        .select('reportId invoiceNumber total subtotal grandTotal discount paid balance status createdAt')
+        .lean()
+    : [];
+  const invoiceMap = new Map(invoices.map((inv) => [String(inv.reportId), inv]));
+
+  reports.forEach((report) => {
+    report.invoice = invoiceMap.get(String(report._id)) || null;
   });
 
   return {
@@ -169,13 +179,9 @@ const getReportById = async (laboratoryId, id) => {
     throw ApiError.notFound('Report not found', ERROR_CODES.NOT_FOUND);
   }
 
-  const groups = await TestGroup.find({
-    $or: [
-      { laboratoryId },
-      { laboratoryId: null },
-      { laboratoryId: { $exists: false } },
-    ],
-  }).sort({ order: 1, name: 1 }).lean();
+  const groups = await TestGroup.find(buildCatalogueLabFilter(laboratoryId))
+    .sort({ order: 1, name: 1 })
+    .lean();
 
   if (Array.isArray(report.items)) {
     if (report.status === REPORT_STATUS.DRAFT) {
@@ -237,13 +243,10 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
     }
 
     // 2. Load all available categories/groups for this laboratory
-    const allGroups = await TestGroup.find({
-      $or: [
-        { laboratoryId },
-        { laboratoryId: null },
-        { laboratoryId: { $exists: false } },
-      ],
-    }).sort({ laboratoryId: -1 }).session(session).lean();
+    const allGroups = await TestGroup.find(buildCatalogueLabFilter(laboratoryId))
+      .sort({ laboratoryId: -1 })
+      .session(session)
+      .lean();
 
     // Rejection rule: Category IDs must never be booked as individual tests
     for (const rawId of [...requestedBookableTestIds, ...requestedTestNames]) {
@@ -308,15 +311,14 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
       }
 
       // Priority C: Standalone Test collection
-      const filter = {
+      const filter = buildCatalogueLabFilter(laboratoryId, {
         $or: [
           ...(mongoose.isValidObjectId(clean) ? [{ _id: clean }] : []),
           { name: clean },
           { name: new RegExp(`^${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
         ],
-        laboratoryId: { $in: [laboratoryId, null, undefined] },
         isActive: { $ne: false },
-      };
+      });
       const standalone = await Test.findOne(filter).session(session).lean();
       if (standalone) {
         // Find parent group for category
@@ -438,12 +440,9 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
         );
       }
 
-      // Determine authoritative approved selling price
+      // Determine authoritative selling price from DB catalogue configuration
       let rate = 0;
-      if (t.name && t.name.toLowerCase() === 'hemoglobin') {
-        // Authoritative price for Hemoglobin is ₹500 as approved
-        rate = 500;
-      } else if (t.rate !== undefined && t.rate !== null && Number(t.rate) > 0) {
+      if (t.rate !== undefined && t.rate !== null && Number(t.rate) > 0) {
         rate = Number(t.rate);
       } else if (Array.isArray(t.parameters) && t.parameters.length > 0) {
         const paramRate = t.parameters.find(
@@ -599,8 +598,8 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
     );
 
     // Create Invoice with 1 Line Item per Booked Service (NOT per parameter!)
-    const invoiceCount = await Invoice.countDocuments({ laboratoryId }).session(session);
-    const invoiceNumber = `CCPL/INV/${String(invoiceCount + 1).padStart(4, '0')}`;
+    const labCode = await getLabCode(laboratoryId, session);
+    const invoiceNumber = await generateSequentialNumber(Invoice, laboratoryId, 'invoiceNumber', `${labCode}/INV/`, 4, session);
 
     const [invoice] = await Invoice.create(
       [
@@ -715,9 +714,9 @@ const applyApprovedFormulas = async (laboratoryId, reportId, expectedVersion, ac
     const before = refreshStale ? report.toObject() : null;
     const rowsWithEvidence = new Set((report.calculationInputs || []).map((entry) => String(entry.outputItemId)));
     const eligibleRows = refreshStale ? report.items.filter((row) => !rowsWithEvidence.has(String(row._id))) : report.items;
-    const groups = await TestGroup.find({
-      $or: [{ laboratoryId }, { laboratoryId: null }, { laboratoryId: { $exists: false } }],
-    }).session(session).lean();
+    const groups = await TestGroup.find(buildCatalogueLabFilter(laboratoryId))
+      .session(session)
+      .lean();
     const rangeHydrated = await hydrateDraftMissingRanges(laboratoryId, report, groups, session);
     const applied = await snapshotConfigurations(laboratoryId, eligibleRows, session, { formulasOnly: true, refreshStale });
     const specimenHydrated = hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
@@ -902,31 +901,39 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
   }
 
   // 4. Financial fields
+  let financialChanged = false;
   if (data.fee !== undefined) {
     report.fee = Math.max(0, Number(data.fee));
-    await Invoice.updateOne(
-      { reportId: report._id, laboratoryId },
-      {
-        $set: {
-          total: report.fee,
-          balance: Math.max(0, report.fee - (report.paid || 0)),
-        },
-      }
-    );
+    financialChanged = true;
   }
 
   if (data.discount !== undefined) {
     report.discount = Math.max(0, Number(data.discount));
+    financialChanged = true;
   }
 
   if (data.paid !== undefined) {
     report.paid = Math.max(0, Number(data.paid));
+    financialChanged = true;
+  }
+
+  if (financialChanged) {
+    const feeVal = report.fee || 0;
+    const discountVal = report.discount || 0;
+    const paidVal = report.paid || 0;
+    const grandTotalVal = Math.max(0, feeVal - discountVal);
+    const balanceVal = Math.max(0, grandTotalVal - paidVal);
     await Invoice.updateOne(
       { reportId: report._id, laboratoryId },
       {
         $set: {
-          paid: report.paid,
-          balance: Math.max(0, (report.fee || 0) - report.paid),
+          total: feeVal,
+          subtotal: feeVal,
+          discount: discountVal,
+          grandTotal: grandTotalVal,
+          paid: paidVal,
+          balance: balanceVal,
+          status: balanceVal === 0 ? 'Paid' : (paidVal > 0 ? 'Partial' : 'Pending'),
         },
       }
     );
@@ -1101,7 +1108,8 @@ const requestDocument = async (laboratoryId, reportId, options = {}, actor = nul
     ? DOCUMENT_TYPES.REPORT_WITHOUT_LETTERHEAD
     : DOCUMENT_TYPES.REPORT_WITH_LETTERHEAD;
 
-  const fileName = `CCPL-Report-${report.reportNumber}${options.withLetterhead === false ? '-without-letterhead' : ''}.pdf`;
+  const labCode = await getLabCode(laboratoryId);
+  const fileName = `${labCode}-Report-${report.reportNumber}${options.withLetterhead === false ? '-without-letterhead' : ''}.pdf`;
 
   const document = await Document.create({
     laboratoryId,

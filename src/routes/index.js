@@ -26,7 +26,10 @@ router.use('/result-option-templates', require('./resultOptionTemplate.routes'))
 router.use('/formulas', require('./formula.routes'));
 router.use('/reports', reportRoutes);
 router.use('/documents', documentRoutes);
+const metadataRoutes = require('./metadata.routes');
+
 router.use('/laboratory', laboratoryRoutes);
+router.use('/metadata', metadataRoutes);
 router.use('/', billingRoutes); // Exposes /api/v1/invoices and /api/v1/billing/summary
 router.use('/dashboard', dashboardRoutes);
 router.use('/', healthRoutes); // Exposes /api/v1/health

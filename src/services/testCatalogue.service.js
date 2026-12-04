@@ -5,6 +5,7 @@ const Test = require('../models/Test');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const { logAuditEvent } = require('./audit.service');
+const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
 
 const REQUIRED_CATEGORIES = [
   'Haematology',
@@ -20,15 +21,7 @@ const REQUIRED_CATEGORIES = [
 ];
 
 const buildLabFilter = (laboratoryId, extra = {}) => {
-  const filter = { ...extra };
-  if (laboratoryId) {
-    filter.$or = [
-      { laboratoryId },
-      { laboratoryId: null },
-      { laboratoryId: { $exists: false } },
-    ];
-  }
-  return filter;
+  return buildCatalogueLabFilter(laboratoryId, extra);
 };
 
 /**
@@ -43,15 +36,7 @@ const getCategories = async (laboratoryId) => {
   // Also count individual tests from 'tests' collection by category
   const individualTestCounts = await Test.aggregate([
     {
-      $match: {
-        ...(laboratoryId ? {
-          $or: [
-            { laboratoryId },
-            { laboratoryId: null },
-            { laboratoryId: { $exists: false } },
-          ],
-        } : {}),
-      },
+      $match: buildCatalogueLabFilter(laboratoryId),
     },
     {
       $group: {

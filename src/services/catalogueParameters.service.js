@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Test = require('../models/Test');
 const { normalizeUnit } = require('../utils/formulaUnits');
 const { normalizeClinicalName } = require('../utils/formulaDependency');
+const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
 
 const referenceId = (value) => String(value?.$oid || value || '');
 const parameterId = (parameter) => referenceId(parameter?.id || parameter?._id);
@@ -26,20 +27,18 @@ function resolveParameterRange(param, master, unitSnapshot, fallbackRange = '') 
 async function loadLinkedMasters(laboratoryId, references, session = null) {
   const ids = [...new Set(references.map(referenceId).filter((id) => mongoose.isValidObjectId(id)))];
   if (!ids.length) return new Map();
-  const records = await Test.find({
-    _id: { $in: ids },
-    $or: [{ laboratoryId }, { laboratoryId: null }],
-  }).session(session).lean();
+  const records = await Test.find(buildCatalogueLabFilter(laboratoryId, { _id: { $in: ids } }))
+    .session(session)
+    .lean();
   return new Map(records.map((record) => [String(record._id), record]));
 }
 
 async function loadMastersByName(laboratoryId, names = [], session = null) {
   const cleanNames = [...new Set(names.map((n) => normalizeClinicalName(n)).filter(Boolean))];
   if (!cleanNames.length) return new Map();
-  const records = await Test.find({
-    $or: [{ laboratoryId }, { laboratoryId: null }, { laboratoryId: { $exists: false } }],
-    isActive: { $ne: false },
-  }).session(session).lean();
+  const records = await Test.find(buildCatalogueLabFilter(laboratoryId, { isActive: { $ne: false } }))
+    .session(session)
+    .lean();
 
   const grouped = new Map();
   for (const record of records) {

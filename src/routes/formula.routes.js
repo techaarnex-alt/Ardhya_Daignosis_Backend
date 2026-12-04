@@ -13,6 +13,7 @@ const { calculate, validateDefinition } = require('../services/formula.service')
 const { adaptFormula } = require('../services/labSeed.service');
 const { FormulaError } = require('../utils/formulaExpression');
 const { id, definition, values, version } = require('../validators/formula.validator');
+const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
 
 router.use(authenticate, authorize(ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST));
 const handle = (fn) => catchAsync(async (req, res) => {
@@ -28,7 +29,9 @@ const handle = (fn) => catchAsync(async (req, res) => {
   }
 });
 const get = async (req, session = null) => {
-  const formula = await Formula.findOne({ _id: req.params.id, laboratoryId: req.laboratoryId }).session(session);
+  const formula = await Formula.findOne(
+    buildCatalogueLabFilter(req.laboratoryId, { _id: req.params.id }, { includeNull: false })
+  ).session(session);
   if (!formula) throw ApiError.notFound('Formula not found.');
   return formula;
 };
@@ -62,14 +65,13 @@ const addVersion = (req, formula, source, restoredFrom) => {
     createdBy: req.user._id, restoredFrom });
 };
 
-const rawDraftFilter = (req) => ({
-  $or: [{ laboratoryId: req.laboratoryId }, { laboratoryId: null }],
+const rawDraftFilter = (req) => buildCatalogueLabFilter(req.laboratoryId, {
   status: 'draft', approvalStatus: 'pending', isActive: false, expression: { $type: 'string' },
   'versions.0': { $exists: false },
 });
 router.get('/', handle(async (req) => {
   const [managed, raw] = await Promise.all([
-    Formula.find({ laboratoryId: req.laboratoryId, 'versions.0': { $exists: true } }).lean(),
+    Formula.find(buildCatalogueLabFilter(req.laboratoryId, { 'versions.0': { $exists: true } }, { includeNull: false })).lean(),
     Formula.find(rawDraftFilter(req)).lean(),
   ]);
   const byKey = new Map(managed.map((formula) => [formula.key, formula]));

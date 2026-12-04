@@ -60,7 +60,7 @@ if (env.NODE_ENV !== 'test') {
 // Rate limiting
 const limiter = rateLimit({
   windowMs: 10 * 60 * 1000, // 15 minutes
-  max: env.NODE_ENV === 'test' ? 1000 : 300, // limit each IP
+  max: env.NODE_ENV === 'test' ? 1000 : (env.NODE_ENV === 'production' ? 600 : 2000), // limit each IP
   standardHeaders: true,
   legacyHeaders: false,
   message: {

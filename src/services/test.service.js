@@ -3,6 +3,7 @@ const Test = require('../models/Test');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const { logAuditEvent } = require('./audit.service');
+const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
 
 const normalizeTest = (t) => {
   if (!t) return t;
@@ -32,14 +33,9 @@ const getTests = async (laboratoryId, query = {}) => {
   const limit = Math.min(2000, Math.max(1, parseInt(query.limit, 10) || 100));
   const skip = (page - 1) * limit;
 
-  const filter = {
-    $or: [
-      { laboratoryId },
-      { laboratoryId: null },
-      { laboratoryId: { $exists: false } },
-    ],
+  const filter = buildCatalogueLabFilter(laboratoryId, {
     isActive: { $ne: false },
-  };
+  });
 
   const andConditions = [];
 
@@ -93,21 +89,19 @@ const getTests = async (laboratoryId, query = {}) => {
 
 const getTestById = async (laboratoryId, id) => {
   const query = mongoose.isValidObjectId(id)
-    ? {
+    ? buildCatalogueLabFilter(laboratoryId, {
         _id: id,
-        $or: [{ laboratoryId }, { laboratoryId: null }, { laboratoryId: { $exists: false } }],
         isActive: { $ne: false },
-      }
-    : {
+      })
+    : buildCatalogueLabFilter(laboratoryId, {
         $or: [
           { name: new RegExp(`^${String(id).trim()}$`, 'i') },
           { investigation: new RegExp(`^${String(id).trim()}$`, 'i') },
           { code: new RegExp(`^${String(id).trim()}$`, 'i') },
           { testCode: new RegExp(`^${String(id).trim()}$`, 'i') },
         ],
-        $or: [{ laboratoryId }, { laboratoryId: null }, { laboratoryId: { $exists: false } }],
         isActive: { $ne: false },
-      };
+      });
 
   const test = await Test.findOne(query).lean();
   if (!test) {

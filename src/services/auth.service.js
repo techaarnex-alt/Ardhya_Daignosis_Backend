@@ -7,6 +7,7 @@ const User = require('../models/User');
 const Laboratory = require('../models/Laboratory');
 const { logAuditEvent } = require('./audit.service');
 const emailService = require('./email.service');
+const { extractToken } = require('../middlewares/auth');
 
 const signToken = (user) => {
   return jwt.sign(
@@ -26,19 +27,23 @@ const signToken = (user) => {
 const login = async (username, password, req = null) => {
   const clean = String(username || '').toLowerCase().trim();
   const query = clean.includes('@')
-    ? { email: clean }
-    : { $or: [{ username: clean }, { email: clean }] };
+    ? { email: clean, isActive: true }
+    : { $or: [{ username: clean }, { email: clean }], isActive: true };
 
-  const user = await User.findOne(query)
+  const candidates = await User.find(query)
     .select('+password')
-    .populate('laboratoryId');
+    .populate('laboratoryId')
+    .sort({ createdAt: 1 });
 
-  if (!user || !user.isActive) {
-    throw ApiError.unauthorized('Invalid username or password', ERROR_CODES.AUTHENTICATION_ERROR);
+  let user = null;
+  for (const candidate of candidates) {
+    if (await candidate.comparePassword(password)) {
+      user = candidate;
+      break;
+    }
   }
 
-  const isPasswordValid = await user.comparePassword(password);
-  if (!isPasswordValid) {
+  if (!user) {
     throw ApiError.unauthorized('Invalid username or password', ERROR_CODES.AUTHENTICATION_ERROR);
   }
 
@@ -97,7 +102,9 @@ const forgetPassword = async ({ email, username }, req = null) => {
     query.username = username.toLowerCase().trim();
   }
 
-  const user = await User.findOne(query).select('+password +resetPasswordOtp +resetPasswordExpires');
+  const user = await User.findOne(query)
+    .sort({ createdAt: 1 })
+    .select('+password +resetPasswordOtp +resetPasswordExpires');
 
   if (!user || !user.isActive) {
     throw ApiError.notFound('No active account found with the provided details', ERROR_CODES.NOT_FOUND);
@@ -156,7 +163,9 @@ const resetPassword = async ({ email, username, otp, newPassword }, req = null) 
     query.username = username.toLowerCase().trim();
   }
 
-  const user = await User.findOne(query).select('+password +resetPasswordOtp +resetPasswordExpires');
+  const user = await User.findOne(query)
+    .sort({ createdAt: 1 })
+    .select('+password +resetPasswordOtp +resetPasswordExpires');
 
   if (!user || !user.isActive) {
     throw ApiError.notFound('User not found or account is deactivated', ERROR_CODES.NOT_FOUND);
@@ -208,10 +217,11 @@ const resetPasswordLoggedIn = async ({ authHeader, oldPassword, newPassword, con
 
   // 1. Check and verify token if user not already attached to req
   if (!user) {
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    const headerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+    const token = headerToken || extractToken(req);
+    if (!token) {
       throw ApiError.unauthorized('Authentication token is required to reset password for logged-in user', ERROR_CODES.UNAUTHORIZED);
     }
-    const token = authHeader.split(' ')[1];
     let decoded;
     try {
       decoded = jwt.verify(token, env.JWT_SECRET);
@@ -289,6 +299,7 @@ const updateProfile = async (userId, updateData, req = null) => {
     const cleanUsername = String(updateData.username).toLowerCase().trim();
     if (cleanUsername !== user.username) {
       const existingUser = await User.findOne({
+        laboratoryId: user.laboratoryId,
         username: cleanUsername,
         _id: { $ne: user._id },
       });
@@ -310,11 +321,42 @@ const updateProfile = async (userId, updateData, req = null) => {
   if (user.laboratoryId) {
     laboratory = await Laboratory.findById(user.laboratoryId);
     if (laboratory) {
+      if (updateData.laboratoryName !== undefined && String(updateData.laboratoryName).trim()) {
+        laboratory.name = String(updateData.laboratoryName).trim();
+      }
       if (updateData.address !== undefined) {
         laboratory.address = String(updateData.address).trim();
       }
       if (updateData.authorisedSignatory !== undefined) {
         laboratory.authorisedSignatory = String(updateData.authorisedSignatory).trim();
+      }
+      if (updateData.medicalCertificate !== undefined) {
+        laboratory.medicalCertificate = String(updateData.medicalCertificate).trim();
+      }
+      if (updateData.registrationDetails !== undefined) {
+        laboratory.registrationDetails = String(updateData.registrationDetails).trim();
+      }
+      if (updateData.services !== undefined) {
+        laboratory.services = String(updateData.services).trim();
+      }
+      if (updateData.tagline !== undefined) {
+        laboratory.tagline = String(updateData.tagline).trim();
+      }
+      if (updateData.signatory !== undefined && typeof updateData.signatory === 'object') {
+        laboratory.signatory = {
+          name: String(updateData.signatory.name || '').trim(),
+          degrees: String(updateData.signatory.degrees || '').trim(),
+          designation: String(updateData.signatory.designation || '').trim(),
+        };
+      }
+      if (Array.isArray(updateData.technicians)) {
+        laboratory.technicians = updateData.technicians
+          .filter((t) => t && String(t.name || '').trim())
+          .map((t) => ({
+            name: String(t.name).trim(),
+            qualification: String(t.qualification || '').trim(),
+            registration: String(t.registration || '').trim(),
+          }));
       }
 
       const rawPhones =

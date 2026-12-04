@@ -1,11 +1,15 @@
 const mongoose = require('mongoose');
 const Invoice = require('../models/Invoice');
 const Payment = require('../models/Payment');
+const Patient = require('../models/Patient');
 const Report = require('../models/Report');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const { INVOICE_STATUS } = require('../constants/status');
 const { logAuditEvent } = require('./audit.service');
+const { getLabCode, generateSequentialNumber } = require('../utils/labPrefix');
+
+const escapeRegex = (value = '') => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const getInvoices = async (laboratoryId, query = {}) => {
   const page = Math.max(1, parseInt(query.page, 10) || 1);
@@ -23,11 +27,36 @@ const getInvoices = async (laboratoryId, query = {}) => {
   if (query.patientId) {
     filter.patientId = query.patientId;
   }
+  if (query.search && query.search.trim()) {
+    const searchRegex = new RegExp(escapeRegex(query.search.trim()), 'i');
+    const [matchingPatients, matchingReports] = await Promise.all([
+      Patient.find({
+        laboratoryId,
+        $or: [
+          { name: searchRegex },
+          { patientNumber: searchRegex },
+          { mobile: searchRegex },
+        ],
+      }).select('_id').lean(),
+      Report.find({
+        laboratoryId,
+        reportNumber: searchRegex,
+      }).select('_id').lean(),
+    ]);
+    const orClauses = [{ invoiceNumber: searchRegex }];
+    if (matchingPatients.length > 0) {
+      orClauses.push({ patientId: { $in: matchingPatients.map((p) => p._id) } });
+    }
+    if (matchingReports.length > 0) {
+      orClauses.push({ reportId: { $in: matchingReports.map((r) => r._id) } });
+    }
+    filter.$or = orClauses;
+  }
 
   const [invoices, total] = await Promise.all([
     Invoice.find(filter)
-      .populate('patientId', 'patientNumber title name mobile')
-      .populate('reportId', 'reportNumber fee discount paid paymentMethod status')
+      .populate('patientId', 'patientNumber title name mobile age ageUnit gender address')
+      .populate('reportId', 'reportNumber fee discount paid paymentMethod status createdAt reportedOn testGroupNames patientSnapshot bookedServices')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -57,8 +86,8 @@ const createInvoice = async (laboratoryId, data, actor = null, req = null) => {
     return existingInvoice;
   }
 
-  const invoiceCount = await Invoice.countDocuments({ laboratoryId });
-  const invoiceNumber = `CCPL/INV/${String(invoiceCount + 1).padStart(4, '0')}`;
+  const labCode = await getLabCode(laboratoryId);
+  const invoiceNumber = await generateSequentialNumber(Invoice, laboratoryId, 'invoiceNumber', `${labCode}/INV/`, 4);
   const total = data.total != null ? Number(data.total) : Number(report.fee || 0);
   const discount = data.discount != null ? Number(data.discount) : Number(report.discount || 0);
   const netTotal = Math.max(0, total - discount);
@@ -85,6 +114,8 @@ const createInvoice = async (laboratoryId, data, actor = null, req = null) => {
     reportId: report._id,
     patientId: report.patientId,
     total,
+    subtotal: total,
+    grandTotal: netTotal,
     discount,
     paid: 0,
     balance: netTotal,
@@ -129,11 +160,25 @@ const recordPayment = async (laboratoryId, invoiceId, data, actor = null, req = 
       throw ApiError.badRequest('Payment amount must be a positive number');
     }
 
-    if (data.discount != null) {
-      invoice.discount = Math.max(0, Number(data.discount));
+    const currentPaid = Number(invoice.paid || 0);
+
+    if (data.total !== undefined && data.total !== null) {
+      const nextTotal = Math.max(0, Number(data.total));
+      if (currentPaid > 0 && nextTotal !== Number(invoice.total || 0)) {
+        throw ApiError.badRequest('Cannot modify invoice total after payments have been recorded');
+      }
+      invoice.total = nextTotal;
+      invoice.subtotal = nextTotal;
     }
 
-    const currentPaid = Number(invoice.paid || 0);
+    if (data.discount !== undefined && data.discount !== null) {
+      const nextDiscount = Math.max(0, Number(data.discount));
+      if (currentPaid > 0 && nextDiscount !== Number(invoice.discount || 0)) {
+        throw ApiError.badRequest('Cannot modify discount after payments have been recorded');
+      }
+      invoice.discount = nextDiscount;
+    }
+
     const invoiceTotal = Number(invoice.total || 0);
     const invoiceDiscount = Number(invoice.discount || 0);
     const invoiceNetTotal = Math.max(0, invoiceTotal - invoiceDiscount);
@@ -166,16 +211,24 @@ const recordPayment = async (laboratoryId, invoiceId, data, actor = null, req = 
       { session }
     );
 
-    // Update invoice balance and status
+    // Update invoice balance, grandTotal, and status
+    invoice.grandTotal = invoiceNetTotal;
     invoice.paid = newPaid;
     invoice.balance = Math.max(0, invoiceNetTotal - newPaid);
     invoice.status = invoice.balance === 0 ? INVOICE_STATUS.PAID : INVOICE_STATUS.PARTIAL;
     await invoice.save({ session });
 
-    // Update report paid amount
+    // Update report paid amount, fee, and discount
     await Report.updateOne(
       { _id: invoice.reportId, laboratoryId },
-      { $set: { paid: newPaid, discount: invoiceDiscount, paymentMethod: data.method || 'Cash' } },
+      {
+        $set: {
+          fee: invoiceTotal,
+          paid: newPaid,
+          discount: invoiceDiscount,
+          paymentMethod: data.method || 'Cash',
+        },
+      },
       { session }
     );
 
@@ -200,6 +253,9 @@ const recordPayment = async (laboratoryId, invoiceId, data, actor = null, req = 
         id: invoice._id,
         invoiceNumber: invoice.invoiceNumber,
         total: invoice.total,
+        subtotal: invoice.subtotal,
+        discount: invoice.discount,
+        grandTotal: invoice.grandTotal,
         paid: invoice.paid,
         balance: invoice.balance,
         status: invoice.status,
@@ -229,6 +285,7 @@ const getBillingSummary = async (laboratoryId, options = {}) => {
         _id: null,
         totalInvoices: { $sum: 1 },
         totalBilled: { $sum: '$total' },
+        totalDiscount: { $sum: '$discount' },
         totalCollected: { $sum: '$paid' },
         totalOutstanding: { $sum: '$balance' },
         paidInvoices: {
@@ -247,6 +304,7 @@ const getBillingSummary = async (laboratoryId, options = {}) => {
   const summary = summaryResult[0] || {
     totalInvoices: 0,
     totalBilled: 0,
+    totalDiscount: 0,
     totalCollected: 0,
     totalOutstanding: 0,
     paidInvoices: 0,
@@ -255,6 +313,13 @@ const getBillingSummary = async (laboratoryId, options = {}) => {
   };
 
   delete summary._id;
+  summary.netBilled = Math.max(0, Number(summary.totalBilled || 0) - Number(summary.totalDiscount || 0));
+  summary.averageBillValue = summary.totalInvoices > 0
+    ? Math.round((summary.netBilled / summary.totalInvoices) * 100) / 100
+    : 0;
+  summary.collectionEfficiency = summary.netBilled > 0
+    ? Math.round((Number(summary.totalCollected || 0) / summary.netBilled) * 100)
+    : 0;
 
   return summary;
 };

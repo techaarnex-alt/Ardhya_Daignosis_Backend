@@ -111,9 +111,9 @@ router.post('/forgot-password', validateRequest(forgetPasswordSchema), authContr
  *       400:
  *         description: Invalid or expired OTP
  */
-router.post('/password-reset', validateRequest(resetPasswordSchema), authController.resetPassword);
-router.post('/reset-password', validateRequest(resetPasswordSchema), authController.resetPassword);
-router.post('/change-password', validateRequest(resetPasswordSchema), authController.resetPassword);
+router.post('/password-reset', optionalAuth, validateRequest(resetPasswordSchema), authController.resetPassword);
+router.post('/reset-password', optionalAuth, validateRequest(resetPasswordSchema), authController.resetPassword);
+router.post('/change-password', optionalAuth, validateRequest(resetPasswordSchema), authController.resetPassword);
 
 /**
  * @openapi

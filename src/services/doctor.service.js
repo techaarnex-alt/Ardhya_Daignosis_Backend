@@ -1,8 +1,17 @@
+const mongoose = require('mongoose');
 const Doctor = require('../models/Doctor');
 const Report = require('../models/Report');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
 const { logAuditEvent } = require('./audit.service');
+
+const getIstBoundaries = () => {
+  const istDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const startOfToday = new Date(`${istDateStr}T00:00:00.000+05:30`);
+  const startOfWeek = new Date(startOfToday.getTime() - 6 * 24 * 60 * 60 * 1000);
+  const startOfMonth = new Date(`${istDateStr.slice(0, 7)}-01T00:00:00.000+05:30`);
+  return { startOfToday, startOfWeek, startOfMonth };
+};
 
 const generateDoctorCode = async (laboratoryId) => {
   const count = await Doctor.countDocuments({ laboratoryId });
@@ -35,8 +44,66 @@ const getDoctors = async (laboratoryId, query = {}) => {
     Doctor.countDocuments(filter),
   ]);
 
+  const doctorIds = doctors.map((d) => d._id);
+  const earningsMap = new Map();
+
+  if (doctorIds.length > 0) {
+    const { startOfToday, startOfWeek, startOfMonth } = getIstBoundaries();
+    const labObjectId = new mongoose.Types.ObjectId(String(laboratoryId));
+    const commissionExpr = {
+      $multiply: [
+        { $ifNull: ['$fee', 0] },
+        { $divide: [{ $ifNull: ['$doctorSnapshot.referralPercentage', 0] }, 100] },
+      ],
+    };
+
+    const stats = await Report.aggregate([
+      { $match: { laboratoryId: labObjectId, doctorId: { $in: doctorIds } } },
+      {
+        $group: {
+          _id: '$doctorId',
+          today: {
+            $sum: { $cond: [{ $gte: ['$createdAt', startOfToday] }, commissionExpr, 0] },
+          },
+          week: {
+            $sum: { $cond: [{ $gte: ['$createdAt', startOfWeek] }, commissionExpr, 0] },
+          },
+          month: {
+            $sum: { $cond: [{ $gte: ['$createdAt', startOfMonth] }, commissionExpr, 0] },
+          },
+          total: { $sum: commissionExpr },
+          reportCount: { $sum: 1 },
+          totalBilled: { $sum: { $ifNull: ['$fee', 0] } },
+        },
+      },
+    ]);
+
+    for (const row of stats) {
+      earningsMap.set(String(row._id), {
+        today: Math.round(row.today || 0),
+        week: Math.round(row.week || 0),
+        month: Math.round(row.month || 0),
+        total: Math.round(row.total || 0),
+        reportCount: row.reportCount || 0,
+        totalBilled: Math.round(row.totalBilled || 0),
+      });
+    }
+  }
+
+  const enrichedDoctors = doctors.map((doc) => ({
+    ...doc,
+    earnings: earningsMap.get(String(doc._id)) || {
+      today: 0,
+      week: 0,
+      month: 0,
+      total: 0,
+      reportCount: 0,
+      totalBilled: 0,
+    },
+  }));
+
   return {
-    doctors,
+    doctors: enrichedDoctors,
     pagination: {
       page,
       limit,

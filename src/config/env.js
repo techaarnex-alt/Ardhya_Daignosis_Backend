@@ -15,6 +15,8 @@ const env = {
   EMAILJS_TEMPLATE_ID: process.env.EMAILJS_TEMPLATE_ID || '',
   EMAILJS_PUBLIC_KEY: process.env.EMAILJS_PUBLIC_KEY || process.env.EMAILJS_USER_ID || '',
   EMAILJS_PRIVATE_KEY: process.env.EMAILJS_PRIVATE_KEY || process.env.EMAILJS_ACCESS_TOKEN || '',
+  ADL_LABORATORY_ID: process.env.ADL_LABORATORY_ID || '6b0ff9a78fcd3b977bb94e4c',
+  CATALOGUE_LABORATORY_ID: process.env.CATALOGUE_LABORATORY_ID || '6afea89e3c0b9ae4477e9de8',
 };
 
 if (env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {

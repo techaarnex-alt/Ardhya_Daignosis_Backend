@@ -14,7 +14,12 @@ const laboratorySchema = new mongoose.Schema(
       unique: true,
       uppercase: true,
       trim: true,
-      default: 'CCPL',
+      default: 'ADL',
+    },
+    tagline: {
+      type: String,
+      trim: true,
+      default: '',
     },
     address: {
       type: String,
@@ -23,28 +28,51 @@ const laboratorySchema = new mongoose.Schema(
     },
     phones: {
       type: [String],
-      default: ['9554448906', '6307342505', '8601463398'],
+      default: [],
     },
     email: {
       type: String,
       trim: true,
       lowercase: true,
-      default: 'ccpath11@gmail.com',
+      default: '',
     },
     medicalCertificate: {
       type: String,
       trim: true,
-      default: 'CMEE26151240',
+      default: '',
     },
     authorisedSignatory: {
       type: String,
       trim: true,
-      default: 'Dr. Sanjay Singh, MBBS, MD Pathologist',
+      default: '',
+    },
+    signatory: {
+      name: { type: String, trim: true, default: '' },
+      degrees: { type: String, trim: true, default: '' },
+      designation: { type: String, trim: true, default: '' },
+    },
+    technicians: {
+      type: [
+        new mongoose.Schema(
+          {
+            name: { type: String, trim: true, required: true },
+            qualification: { type: String, trim: true, default: '' },
+            registration: { type: String, trim: true, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    services: {
+      type: String,
+      trim: true,
+      default: '',
     },
     registrationDetails: {
       type: String,
       trim: true,
-      default: 'Provisional registration certificate issued by Office of the Chief Medical Officer, Barabanki',
+      default: '',
     },
     letterheadAssetUrl: {
       type: String,

@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const laboratoryController = require('../controllers/laboratory.controller');
-const { authenticate, authorize } = require('../middlewares/auth');
+const { authenticate, authorize, optionalAuth } = require('../middlewares/auth');
 const { ROLES } = require('../constants/roles');
 
 /**
@@ -39,7 +39,7 @@ const { ROLES } = require('../constants/roles');
  *       200:
  *         description: Laboratory profile updated successfully
  */
-router.get('/', laboratoryController.getProfile);
+router.get('/', optionalAuth, laboratoryController.getProfile);
 router.patch(
   '/',
   authenticate,

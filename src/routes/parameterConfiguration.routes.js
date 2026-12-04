@@ -18,6 +18,7 @@ const { ROLES } = require('../constants/roles');
 const { sendSuccess } = require('../utils/response');
 const { logAuditEvent } = require('../services/audit.service');
 const { convert, convertFormulaOutput, outputPrecisionFor } = require('../services/formula.service');
+const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
 
 const option = Joi.object({
   id: Joi.string().hex().length(24),
@@ -52,7 +53,7 @@ router.use(authenticate, authorize(ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST));
 
 const resolveTarget = async (req, session) => {
   const { testId, paramId } = req.params;
-  const filter = { $or: [{ laboratoryId: req.laboratoryId }, { laboratoryId: null }] };
+  const filter = buildCatalogueLabFilter(req.laboratoryId);
   const identities = [testId];
   if (mongoose.isValidObjectId(testId)) identities.push(new mongoose.Types.ObjectId(testId));
   const groups = await TestGroup.find({
@@ -133,9 +134,9 @@ function targetUnitError(definition, unit) {
   }
 }
 router.get('/formula-suggestions', read(async (_, req, target) => {
-  const formulas = await Formula.find({
-    laboratoryId: req.laboratoryId, 'versions.0': { $exists: true },
-  }).lean();
+  const formulas = await Formula.find(
+    buildCatalogueLabFilter(req.laboratoryId, { 'versions.0': { $exists: true } }, { includeNull: false })
+  ).lean();
   const entries = formulas.map((formula) => {
     const active = formula.versions.find((item) => item.approvedAt && item.number === formula.activeVersion);
     const revision = active || formula.versions.at(-1);
@@ -207,7 +208,9 @@ router.get('/dependency-candidates', read(async (_, req) => {
     const { error, value } = dependencyQuery.validate(req.query);
     if (error) throw ApiError.badRequest(error.message);
     const { formulaId, version, variable, search } = value;
-    const record = await Formula.findOne({ _id: formulaId, laboratoryId: req.laboratoryId }).lean();
+    const record = await Formula.findOne(
+      buildCatalogueLabFilter(req.laboratoryId, { _id: formulaId }, { includeNull: false })
+    ).lean();
     const revision = record?.versions.find((item) => item.number === version);
     const dependency = revision?.definition.dependencies.find((item) => item.variable === variable);
     if (!dependency || dependency.source === 'constant') return [];
@@ -255,7 +258,9 @@ router.put('/result-options/reorder', ...write('REORDER_OPTIONS', { ids: Joi.arr
 }));
 
 async function validateFormula(req, assignment, target, session) {
-  const record = await Formula.findOne({ laboratoryId: req.laboratoryId, _id: assignment.formulaId }).session(session).lean();
+  const record = await Formula.findOne(
+    buildCatalogueLabFilter(req.laboratoryId, { _id: assignment.formulaId }, { includeNull: false })
+  ).session(session).lean();
   const version = record?.versions.find((item) => item.number === assignment.version && item.approvedAt);
   if (!version || record.activeVersion !== assignment.version) throw ApiError.badRequest('Select an active, approved formula version.');
   if (version.definition.requiredContext || ['egfr', 'uacr', 'urine-albumin-24h'].includes(record.key)) {
