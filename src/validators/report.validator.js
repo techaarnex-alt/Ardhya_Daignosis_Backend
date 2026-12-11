@@ -19,7 +19,9 @@ const createReportSchema = Joi.object({
 });
 
 const resultItemSchema = Joi.object({
-  reportItemId: Joi.string().hex().length(24).required(),
+  reportItemId: Joi.string().hex().length(24).required().messages({
+    'any.required': 'Report item ID is required',
+  }),
   bookedServiceId: Joi.string().trim().allow(null, ''),
   parameterDefId: Joi.string().trim().allow(null, ''),
   testName: Joi.string().trim(),
@@ -70,6 +72,7 @@ const queryReportSchema = Joi.object({
 });
 
 const updateReportSchema = Joi.object({
+  amendFinalized: Joi.boolean(),
   status: Joi.string().valid(...Object.values(REPORT_STATUS)),
   sampleType: Joi.string().trim().allow(''),
   registeredOn: Joi.string().trim().allow(''),

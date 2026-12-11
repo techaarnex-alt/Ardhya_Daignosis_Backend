@@ -1,10 +1,8 @@
-const jwt = require('jsonwebtoken');
-const env = require('../config/env');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
-const User = require('../models/User');
+const sessions = require('../services/session.service');
 
-const COOKIE_NAME = 'aradhya_token';
+const COOKIE_NAME = 'aradhya_refresh';
 
 const parseCookies = (cookieHeader = '') => {
   const cookies = {};
@@ -30,12 +28,10 @@ const extractToken = (req) => {
     const bearer = authHeader.split(' ')[1];
     if (bearer && bearer !== 'null' && bearer !== 'undefined') return bearer;
   }
-  const cookies = parseCookies(req.headers.cookie);
-  if (cookies[COOKIE_NAME]) return cookies[COOKIE_NAME];
   return null;
 };
 
-const authenticate = async (req, res, next) => {
+const authenticateRequest = async (req, res, next, touch) => {
   try {
     const token = extractToken(req);
 
@@ -43,28 +39,19 @@ const authenticate = async (req, res, next) => {
       return next(ApiError.unauthorized('Authentication token is required', ERROR_CODES.UNAUTHORIZED));
     }
 
-    let decoded;
-    try {
-      decoded = jwt.verify(token, env.JWT_SECRET);
-    } catch (err) {
-      if (err.name === 'TokenExpiredError') {
-        return next(ApiError.unauthorized('Token has expired, please log in again', ERROR_CODES.UNAUTHORIZED));
-      }
-      return next(ApiError.unauthorized('Invalid authentication token', ERROR_CODES.UNAUTHORIZED));
-    }
-
-    const user = await User.findById(decoded.id).select('+password');
-    if (!user || !user.isActive) {
-      return next(ApiError.unauthorized('User account not found or deactivated', ERROR_CODES.UNAUTHORIZED));
-    }
-
+    const { user, session } = await sessions.authenticate(token, touch);
     req.user = user;
+    req.authSession = session;
     req.laboratoryId = user.laboratoryId;
+    res.set('Cache-Control', 'no-store');
     next();
   } catch (error) {
     next(error);
   }
 };
+
+const authenticate = (req, res, next) => authenticateRequest(req, res, next, true);
+const authenticatePassive = (req, res, next) => authenticateRequest(req, res, next, false);
 
 const authorize = (...allowedRoles) => {
   return (req, res, next) => {
@@ -85,27 +72,15 @@ const authorize = (...allowedRoles) => {
   };
 };
 
-const optionalAuth = async (req, res, next) => {
-  try {
-    const token = extractToken(req);
-    if (token) {
-      const decoded = jwt.verify(token, env.JWT_SECRET);
-      const user = await User.findById(decoded.id);
-      if (user && user.isActive) {
-        req.user = user;
-        req.laboratoryId = user.laboratoryId;
-      }
-    }
-  } catch (_) {
-    // Proceed without throwing for optional auth (e.g., logout with expired token)
-  }
-  next();
-};
+const optionalAuth = (req, res, next) =>
+  extractToken(req) ? authenticate(req, res, next) : next();
 
 module.exports = {
   COOKIE_NAME,
+  parseCookies,
   extractToken,
   authenticate,
+  authenticatePassive,
   authorize,
   optionalAuth,
 };

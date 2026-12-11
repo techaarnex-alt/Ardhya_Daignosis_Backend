@@ -241,7 +241,7 @@ Base URL prefix: `/api/v1`
 ## 6. Business Logic & Invariants
 
 1. **Atomic Visit Creation**: Registering a patient with selected investigations atomically creates the patient record, expands group panels, snapshots test rates/ranges, creates the Draft report, and generates the initial invoice shell in a single database transaction.
-2. **Clinical Immutability**: Once a report is finalised, its test results cannot be modified directly via results PATCH. Corrections must follow the authorized reopen route (`POST /reports/:id/reopen`) requiring a clinical reason and recording an audit event.
+2. **Finalized Report Corrections**: An administrator or pathologist can save a correction with `PATCH /api/v1/reports/:id`, `amendFinalized: true`, and the current `expectedVersion`. The report stays finalized, and the backend validates the results, preserves the previous revision, and records an audit event. The results PATCH remains restricted to drafts. The separate reopen endpoint still requires a clinical reason.
 3. **Completeness Check**: A report cannot be finalised without an observed value for every included investigation.
 4. **Historical Earnings Preservation**: When calculating doctor referral earnings, the system uses `report.doctorSnapshot.referralPercentage` stored at report creation time, guaranteeing that future changes to a doctor's master commission rate never retroactively alter historical payout reports.
 5. **Append-Only Payment Ledger**: Payments are recorded as discrete ledger entries. The remaining balance is computed server-side, and overpayment beyond the invoice total is strictly rejected.
@@ -284,10 +284,38 @@ Create `.env` in the root of `Cell_cited_Backend`:
 PORT=5000
 NODE_ENV=development
 MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/cell_cited?retryWrites=true&w=majority
-JWT_SECRET=cell_cited_pathology_lab_super_secret_jwt_key_2026
-JWT_EXPIRES_IN=1d
+JWT_SECRET=<replace-with-a-random-secret-of-at-least-32-characters>
+SESSION_IDLE_MINUTES=30
 CLIENT_URL=http://localhost:5173,http://localhost:3000
 ```
+
+### Authentication deployment
+
+The application issues 15-minute bearer access tokens and rotating refresh cookies. MongoDB stores session hashes, revocation state, and a seven-day absolute expiry in `authsessions`. The backend creates the session indexes at startup. The database account needs permission to create indexes on this collection. Existing browser sessions require one sign-in after deployment.
+
+For development, open the Vite frontend on `http://localhost:5173` with the existing `/api` proxy pointing at port 5000. For Hostinger VPS production, set `NODE_ENV=production`, configure `CLIENT_URL` with the exact public HTTPS origin, and serve the frontend build and API on that origin. Keep the existing `MONGODB_URI` and a private, high-entropy `JWT_SECRET` on the server. Deploy the frontend and backend together.
+
+In the TLS-enabled Nginx server block, serve the frontend as usual and forward the full API prefix. Configure the backend upstream to accept traffic from the local proxy only.
+
+```nginx
+location /api/ {
+    proxy_pass http://127.0.0.1:5000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_cache off;
+}
+
+location / {
+    try_files $uri $uri/ /index.html;
+}
+```
+
+After deployment, verify a browser sign-in and reload over HTTPS. The refresh cookie should have `HttpOnly`, `Secure`, `SameSite=Lax`, and path `/api/v1/auth`. Cookie rotation across tabs uses Web Locks and sign-out sync uses BroadcastChannel. Use a current browser with those APIs.
+
+The session endpoints live at `/api/v1/auth/login`, `/refresh`, `/logout`, `/logout-all`, `/me`, and `/session` under the same auth prefix. Existing `GET /api/v1/me` clients can use the new bearer token. Browser session POSTs require the configured origin and `X-Session-Request: 1`.
+
+To run the auth integration test, point `AUTH_TEST_MONGO_URI` at a disposable local test server and run `node --test tests/auth.session.test.js`. The test creates and removes a uniquely named fixture database.
 
 ---
 

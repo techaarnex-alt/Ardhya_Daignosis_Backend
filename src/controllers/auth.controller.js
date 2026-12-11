@@ -2,32 +2,34 @@ const catchAsync = require('../utils/catchAsync');
 const { sendSuccess } = require('../utils/response');
 const authService = require('../services/auth.service');
 const env = require('../config/env');
-const { COOKIE_NAME } = require('../middlewares/auth');
+const { COOKIE_NAME, parseCookies } = require('../middlewares/auth');
+const sessions = require('../services/session.service');
 
-const parseJwtMaxAgeMs = (expiresIn = '1d') => {
-  if (typeof expiresIn === 'number') return expiresIn * 1000;
-  const match = String(expiresIn).trim().match(/^(\d+)([smhd])$/i);
-  if (!match) return 24 * 60 * 60 * 1000;
-  const num = Number(match[1]);
-  const unit = match[2].toLowerCase();
-  const multipliers = { s: 1000, m: 60 * 1000, h: 3600 * 1000, d: 24 * 3600 * 1000 };
-  return num * (multipliers[unit] || 24 * 3600 * 1000);
-};
-
-const cookieOptions = (withMaxAge = true) => ({
+const cookieOptions = {
   httpOnly: true,
   sameSite: 'lax',
   secure: env.NODE_ENV === 'production',
-  path: '/',
-  ...(withMaxAge ? { maxAge: parseJwtMaxAgeMs(env.JWT_EXPIRES_IN) } : {}),
-});
+  path: '/api/v1/auth',
+};
+const refreshCookie = (req) => parseCookies(req.headers.cookie)[COOKIE_NAME];
+
+const sendSession = (res, message, result) => {
+  const { refreshToken, expiresAt, ...body } = result;
+  res.set('Cache-Control', 'no-store');
+  res.cookie(COOKIE_NAME, refreshToken, {
+    ...cookieOptions,
+    maxAge: Math.max(0, expiresAt.getTime() - Date.now()),
+  });
+  return sendSuccess(res, 200, message, body);
+};
 
 const login = catchAsync(async (req, res) => {
-  const { username, email, password } = req.body;
+  const { username, email, password, expectedAccount } = req.body;
   const identifier = username || email;
-  const result = await authService.login(identifier, password, req);
-  res.cookie(COOKIE_NAME, result.token, cookieOptions(true));
-  return sendSuccess(res, 200, 'Login successful', result);
+  const result = await authService.login(identifier, password, req, expectedAccount);
+  await sessions.revoke(refreshCookie(req));
+  res.clearCookie('aradhya_token', { ...cookieOptions, path: '/' });
+  return sendSession(res, 'Login successful', result);
 });
 
 const getMe = catchAsync(async (req, res) => {
@@ -47,13 +49,10 @@ const forgetPassword = catchAsync(async (req, res) => {
 });
 
 const resetPassword = catchAsync(async (req, res) => {
-  const authHeader = req.headers.authorization;
   const { oldPassword, newPassword, confirmPassword, email, username, otp } = req.body;
 
-  // If user is already logged in (cookie/token present or oldPassword provided without OTP)
-  if (oldPassword || (req.user && !otp) || (authHeader && authHeader.startsWith('Bearer ') && !otp)) {
+  if (oldPassword || (req.user && !otp)) {
     const result = await authService.resetPasswordLoggedIn({
-      authHeader,
       oldPassword,
       newPassword,
       confirmPassword,
@@ -67,17 +66,33 @@ const resetPassword = catchAsync(async (req, res) => {
   return sendSuccess(res, 200, 'Password has been reset successfully. You can now login with your new password.', result);
 });
 
+const refresh = catchAsync(async (req, res) =>
+  sendSession(res, 'Session refreshed', await sessions.refresh(refreshCookie(req), {
+    touch: req.body?.background !== true,
+    expectedAccount: req.body?.expectedAccount,
+  })));
+
+const session = catchAsync(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  return sendSuccess(res, 200, 'Session active', {
+    expiresAt: req.authSession.expiresAt,
+    user: await authService.getMe(req.user._id),
+  });
+});
+
 const logout = catchAsync(async (req, res) => {
-  const result = await authService.logout(req.user, req);
-  res.clearCookie(COOKIE_NAME, cookieOptions(false));
+  const user = await sessions.revoke(refreshCookie(req));
+  const result = await authService.logout(user, req);
+  res.clearCookie(COOKIE_NAME, cookieOptions);
   return sendSuccess(res, 200, 'Logged out successfully', result);
 });
 
+const logoutAll = catchAsync(async (req, res) => {
+  await sessions.revokeAll(req.user._id);
+  res.clearCookie(COOKIE_NAME, cookieOptions);
+  return sendSuccess(res, 200, 'Logged out on all devices', {});
+});
+
 module.exports = {
-  login,
-  logout,
-  getMe,
-  updateProfile,
-  forgetPassword,
-  resetPassword,
+  login, refresh, logout, logoutAll, getMe, session, updateProfile, forgetPassword, resetPassword,
 };

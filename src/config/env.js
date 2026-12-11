@@ -9,7 +9,7 @@ const env = {
   PORT: parseInt(process.env.PORT, 10) || 5000,
   MONGODB_URI: process.env.MONGODB_URI || 'mongodb://localhost:27017/cell_cited',
   JWT_SECRET: process.env.JWT_SECRET || 'cell_cited_fallback_secret_key_change_in_production',
-  JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '1d',
+  SESSION_IDLE_MS: Number(process.env.SESSION_IDLE_MINUTES || 30) * 60 * 1000,
   CLIENT_URL: process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',').map((url) => url.trim()) : ['http://localhost:5173', 'http://localhost:3000'],
   EMAILJS_SERVICE_ID: process.env.EMAILJS_SERVICE_ID || '',
   EMAILJS_TEMPLATE_ID: process.env.EMAILJS_TEMPLATE_ID || '',
@@ -19,8 +19,11 @@ const env = {
   CATALOGUE_LABORATORY_ID: process.env.CATALOGUE_LABORATORY_ID || '6afea89e3c0b9ae4477e9de8',
 };
 
-if (env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
-  throw new Error('JWT_SECRET must be defined in production environment');
+if (env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || env.JWT_SECRET.length < 32)) {
+  throw new Error('JWT_SECRET must contain at least 32 characters in production');
+}
+if (!Number.isSafeInteger(env.SESSION_IDLE_MS) || env.SESSION_IDLE_MS <= 0) {
+  throw new Error('SESSION_IDLE_MINUTES must specify a positive duration');
 }
 
 module.exports = env;

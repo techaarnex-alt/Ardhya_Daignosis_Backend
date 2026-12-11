@@ -1,4 +1,3 @@
-const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const env = require('../config/env');
 const ApiError = require('../utils/ApiError');
@@ -7,24 +6,9 @@ const User = require('../models/User');
 const Laboratory = require('../models/Laboratory');
 const { logAuditEvent } = require('./audit.service');
 const emailService = require('./email.service');
-const { extractToken } = require('../middlewares/auth');
+const sessions = require('./session.service');
 
-const signToken = (user) => {
-  return jwt.sign(
-    {
-      id: user._id,
-      username: user.username,
-      role: user.role,
-      laboratoryId: user.laboratoryId,
-    },
-    env.JWT_SECRET,
-    {
-      expiresIn: env.JWT_EXPIRES_IN,
-    }
-  );
-};
-
-const login = async (username, password, req = null) => {
+const login = async (username, password, req = null, expectedAccount) => {
   const clean = String(username || '').toLowerCase().trim();
   const query = clean.includes('@')
     ? { email: clean, isActive: true }
@@ -37,7 +21,8 @@ const login = async (username, password, req = null) => {
 
   let user = null;
   for (const candidate of candidates) {
-    if (await candidate.comparePassword(password)) {
+    if ((!expectedAccount || sessions.accountKey(candidate) === expectedAccount) &&
+        await candidate.comparePassword(password)) {
       user = candidate;
       break;
     }
@@ -49,8 +34,6 @@ const login = async (username, password, req = null) => {
 
   user.lastLoginAt = new Date();
   await user.save();
-
-  const token = signToken(user);
 
   await logAuditEvent({
     laboratoryId: user.laboratoryId._id || user.laboratoryId,
@@ -71,7 +54,7 @@ const login = async (username, password, req = null) => {
       role: user.role,
       laboratory: user.laboratoryId,
     },
-    token,
+    ...await sessions.create(user),
   };
 };
 
@@ -194,6 +177,7 @@ const resetPassword = async ({ email, username, otp, newPassword }, req = null) 
   user.resetPasswordOtp = undefined;
   user.resetPasswordExpires = undefined;
   await user.save();
+  await sessions.revokeAll(user._id);
 
   await logAuditEvent({
     laboratoryId: user.laboratoryId,
@@ -212,34 +196,11 @@ const resetPassword = async ({ email, username, otp, newPassword }, req = null) 
   };
 };
 
-const resetPasswordLoggedIn = async ({ authHeader, oldPassword, newPassword, confirmPassword, reqUser }, req = null) => {
+const resetPasswordLoggedIn = async ({ oldPassword, newPassword, confirmPassword, reqUser }, req = null) => {
   let user = reqUser;
 
-  // 1. Check and verify token if user not already attached to req
-  if (!user) {
-    const headerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
-    const token = headerToken || extractToken(req);
-    if (!token) {
-      throw ApiError.unauthorized('Authentication token is required to reset password for logged-in user', ERROR_CODES.UNAUTHORIZED);
-    }
-    let decoded;
-    try {
-      decoded = jwt.verify(token, env.JWT_SECRET);
-    } catch (err) {
-      if (err.name === 'TokenExpiredError') {
-        throw ApiError.unauthorized('Session has expired, please log in again', ERROR_CODES.UNAUTHORIZED);
-      }
-      throw ApiError.unauthorized('Invalid authentication token', ERROR_CODES.UNAUTHORIZED);
-    }
-    user = await User.findById(decoded.id).select('+password');
-    if (!user || !user.isActive) {
-      throw ApiError.unauthorized('User account not found or deactivated', ERROR_CODES.UNAUTHORIZED);
-    }
-  } else {
-    if (!user.password) {
-      user = await User.findById(user._id).select('+password');
-    }
-  }
+  if (!user) throw ApiError.unauthorized('Authentication is required to change your password');
+  if (!user.password) user = await User.findById(user._id).select('+password');
 
   // 2. Validate input fields
   if (!oldPassword) {
@@ -265,6 +226,7 @@ const resetPasswordLoggedIn = async ({ authHeader, oldPassword, newPassword, con
   user.resetPasswordOtp = undefined;
   user.resetPasswordExpires = undefined;
   await user.save();
+  await sessions.revokeAll(user._id);
 
   await logAuditEvent({
     laboratoryId: user.laboratoryId,
@@ -434,5 +396,4 @@ module.exports = {
   forgetPassword,
   resetPassword,
   resetPasswordLoggedIn,
-  signToken,
 };

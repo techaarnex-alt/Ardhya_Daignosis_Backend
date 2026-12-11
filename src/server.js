@@ -3,6 +3,7 @@ const env = require('./config/env');
 const { connectDB, disconnectDB } = require('./config/db');
 const { seedInitialData } = require('./utils/seeder');
 const logger = require('./utils/logger');
+const AuthSession = require('./models/AuthSession');
 
 let server;
 
@@ -10,6 +11,7 @@ const startServer = async () => {
   try {
     // Connect to database
     await connectDB();
+    await AuthSession.createIndexes();
 
     // Auto-seed required default records (laboratory, admin user, curated tests, groups, doctors)
     await seedInitialData();

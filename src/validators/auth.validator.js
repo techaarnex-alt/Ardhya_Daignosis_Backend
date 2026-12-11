@@ -11,6 +11,7 @@ const loginSchema = Joi.object({
     'any.required': 'Password is required',
     'string.empty': 'Password cannot be empty',
   }),
+  expectedAccount: Joi.string().max(120),
 })
   .or('username', 'email')
   .messages({

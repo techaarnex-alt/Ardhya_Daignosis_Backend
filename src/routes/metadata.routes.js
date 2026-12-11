@@ -22,7 +22,11 @@ const SAMPLE_TYPES = [
 
 const AGE_UNITS = ['Years', 'Months', 'Days'];
 const GENDERS = ['Male', 'Female', 'Other'];
-const TITLES = ['Mr.', 'Mrs.', 'Ms.', 'Master', 'Baby', 'Dr.'];
+const TITLES = [
+  'Mr.', 'Mrs.', 'Smt.', 'Kumari', 'Shri.', 'Miss.', 'Master', 'Mohd.',
+  'Baby', 'Baby of', 'Wife of', 'Mother of', 'Son of', 'Daughter of',
+  'Ms.', 'Miss./Mrs.', 'Selvi', 'Sk.', 'PROF', 'Dr.', 'Child', 'Md.', 'Mx.',
+];
 const TEST_TYPES = [
   { value: 'single_parameter', label: 'Single Parameter' },
   { value: 'multi_parameter', label: 'Multi-Parameter' },

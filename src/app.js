@@ -14,6 +14,7 @@ const notFoundHandler = require('./middlewares/notFoundHandler');
 const apiRoutes = require('./routes');
 
 const app = express();
+if (env.NODE_ENV === 'production') app.set('trust proxy', 'loopback');
 
 // Security headers
 app.use(helmet());
@@ -22,21 +23,11 @@ app.use(helmet());
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
-      if (!origin) return callback(null, true);
-      if (
-        env.CLIENT_URL.includes(origin) ||
-        env.CLIENT_URL.includes('*') ||
-        origin.includes('localhost') ||
-        origin.includes('127.0.0.1')
-      ) {
-        return callback(null, true);
-      }
-      return callback(null, true); // Allow all in dev for ease of integration
+      return callback(null, !origin || env.CLIENT_URL.includes(origin));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Session-Request'],
   })
 );
 

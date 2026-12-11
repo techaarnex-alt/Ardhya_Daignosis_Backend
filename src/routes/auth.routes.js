@@ -1,5 +1,25 @@
 const express = require('express');
 const router = express.Router();
+const rateLimit = require('express-rate-limit');
+const env = require('../config/env');
+const ApiError = require('../utils/ApiError');
+
+const sessionOrigin = (req, res, next) => {
+  const origin = req.get('Origin');
+  if ((origin || req.get('Sec-Fetch-Site')) && (req.get('X-Session-Request') !== '1' ||
+      (origin && !env.CLIENT_URL.includes(origin)))) {
+    return next(ApiError.forbidden('Session request origin is not allowed'));
+  }
+  next();
+};
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: env.NODE_ENV === 'test' ? 500 : 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+});
+
 const authController = require('../controllers/auth.controller');
 const { authenticate, optionalAuth } = require('../middlewares/auth');
 const validateRequest = require('../middlewares/validate');
@@ -38,7 +58,7 @@ const {
  *             schema:
  *               $ref: '#/components/schemas/StandardErrorResponse'
  */
-router.post('/login', validateRequest(loginSchema), authController.login);
+router.post('/login', sessionOrigin, authLimiter, validateRequest(loginSchema), authController.login);
 
 /**
  * @openapi
@@ -58,7 +78,10 @@ router.post('/login', validateRequest(loginSchema), authController.login);
  *             schema:
  *               $ref: '#/components/schemas/StandardSuccessResponse'
  */
-router.post('/logout', optionalAuth, authController.logout);
+router.post('/logout', sessionOrigin, authController.logout);
+router.post('/refresh', sessionOrigin, authLimiter, authController.refresh);
+router.post('/logout-all', sessionOrigin, authenticate, authController.logoutAll);
+router.get('/session', authenticate, authController.session);
 
 /**
  * @openapi

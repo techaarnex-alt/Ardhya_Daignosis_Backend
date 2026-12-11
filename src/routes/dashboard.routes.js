@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const dashboardController = require('../controllers/dashboard.controller');
-const { authenticate, authorize } = require('../middlewares/auth');
+const { authenticate, authenticatePassive, authorize } = require('../middlewares/auth');
 const { ROLES } = require('../constants/roles');
 
 /**
@@ -25,7 +25,7 @@ const { ROLES } = require('../constants/roles');
 router.get('/stats', authenticate, dashboardController.getStats);
 router.get(
   '/report-notifications',
-  authenticate,
+  authenticatePassive,
   authorize(ROLES.ADMINISTRATOR, ROLES.RECEPTIONIST, ROLES.TECHNICIAN, ROLES.PATHOLOGIST),
   dashboardController.getReportReadyNotifications
 );

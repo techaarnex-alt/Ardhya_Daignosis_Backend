@@ -854,6 +854,26 @@ const updateResults = async (laboratoryId, reportId, itemsInput = [], actor = nu
   return report;
 };
 
+const validateFinalResults = (report) => {
+  const optionalUnresolved = report.items.filter((item) => item.optional && item.formulaSnapshot && !String(item.value ?? '').trim());
+  if (optionalUnresolved.some((item) => !String(item.remark ?? '').trim())) {
+    throw ApiError.badRequest('Record a reason in the remarks for each unresolved optional calculation before finalizing.');
+  }
+  const missingItems = report.items.filter((item) => !item.optional && !String(item.value ?? '').trim());
+  if (missingItems.length > 0) {
+    const missingNames = missingItems.map((item) => item.testNameSnapshot);
+    const calculationIssues = missingItems.filter((item) => item.formulaSnapshot || item.resultConfig?.control === 'calculated')
+      .map((item) => item.testNameSnapshot + ' (' + (item.calculation?.message || 'Approved calculation is unavailable') + ')');
+    throw new ApiError(
+      400,
+      `Cannot finalize report: Missing required results for ${missingNames.join(', ')}.` +
+        (calculationIssues.length ? ' Calculation details: ' + calculationIssues.join(' ') : ''),
+      ERROR_CODES.INCOMPLETE_REPORT,
+      { missingTests: missingNames }
+    );
+  }
+};
+
 const updateReport = async (laboratoryId, id, data, actor = null, req = null) => {
   const query = mongoose.isValidObjectId(id)
     ? { _id: id, laboratoryId }
@@ -869,7 +889,15 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
   if (data.status !== undefined && data.status !== report.status) {
     throw ApiError.forbidden('Use the dedicated finalize or reopen action to change report status.');
   }
-  requireDraft(report);
+  const amending = report.status === REPORT_STATUS.FINAL && data.amendFinalized === true;
+  if (amending) {
+    if (![ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST].includes(actor?.role)) {
+      throw ApiError.forbidden('Only an administrator or pathologist can edit a finalized report.');
+    }
+    if (data.expectedVersion == null) throw ApiError.conflict('Refresh the report before editing.');
+  } else {
+    requireDraft(report);
+  }
   if (data.expectedVersion != null && report.version !== data.expectedVersion) {
     throw ApiError.conflict('Report changed. Refresh and try again.');
   }
@@ -917,6 +945,27 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
     financialChanged = true;
   }
 
+  if ((data.items || data.tests)?.length && ![ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST, ROLES.TECHNICIAN].includes(actor?.role)) {
+    throw ApiError.forbidden('This role cannot edit clinical observations.');
+  }
+  if (data.sampleType !== undefined || data.collectedOn !== undefined) {
+    for (const item of report.items) {
+      if (String(item.specimenContext?.method || '').startsWith('sample-collection:')) {
+        item.specimenContext = undefined;
+      }
+    }
+  }
+  hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
+  applyObservations(report, data.items || data.tests || [], actor);
+  if (amending) {
+    validateFinalResults(report);
+    const { finalizedRevisions, ...previousRevision } = beforeJson;
+    report.finalizedRevisions.push(previousRevision);
+    report.finalisedAt = new Date();
+    report.finalisedBy = actor._id;
+  }
+  await saveReportRevision(report);
+
   if (financialChanged) {
     const feeVal = report.fee || 0;
     const discountVal = report.discount || 0;
@@ -939,19 +988,6 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
     );
   }
 
-  if ((data.items || data.tests)?.length && ![ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST, ROLES.TECHNICIAN].includes(actor?.role)) {
-    throw ApiError.forbidden('This role cannot edit clinical observations.');
-  }
-  if (data.sampleType !== undefined || data.collectedOn !== undefined) {
-    for (const item of report.items) {
-      if (String(item.specimenContext?.method || '').startsWith('sample-collection:')) {
-        item.specimenContext = undefined;
-      }
-    }
-  }
-  hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
-  applyObservations(report, data.items || data.tests || [], actor);
-  await saveReportRevision(report);
 
   await logAuditEvent({
     laboratoryId,
@@ -959,7 +995,7 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
     actorRole: actor?.role,
     entityType: 'Report',
     entityId: report._id,
-    action: 'UPDATE',
+    action: amending ? 'AMEND_FINALIZED' : 'UPDATE',
     beforeJson,
     afterJson: report.toObject(),
     req,
@@ -995,23 +1031,7 @@ const finalizeReport = async (laboratoryId, reportId, data = {}, actor = null, r
   const beforeJson = report.toObject();
   hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
   applyObservations(report, data.items || [], actor);
-  const optionalUnresolved = report.items.filter((item) => item.optional && item.formulaSnapshot && !String(item.value ?? '').trim());
-  if (optionalUnresolved.some((item) => !String(item.remark ?? '').trim())) {
-    throw ApiError.badRequest('Record a reason in the remarks for each unresolved optional calculation before finalizing.');
-  }
-  const missingItems = report.items.filter((item) => !item.optional && !String(item.value ?? '').trim());
-  if (missingItems.length > 0) {
-    const missingNames = missingItems.map((item) => item.testNameSnapshot);
-    const calculationIssues = missingItems.filter((item) => item.formulaSnapshot || item.resultConfig?.control === 'calculated')
-      .map((item) => item.testNameSnapshot + ' (' + (item.calculation?.message || 'Approved calculation is unavailable') + ')');
-    throw new ApiError(
-      400,
-      `Cannot finalize report: Missing required results for ${missingNames.join(', ')}.` +
-        (calculationIssues.length ? ' Calculation details: ' + calculationIssues.join(' ') : ''),
-      ERROR_CODES.INCOMPLETE_REPORT,
-      { missingTests: missingNames }
-    );
-  }
+  validateFinalResults(report);
 
   report.$where = { status: report.status };
   report.status = REPORT_STATUS.FINAL;
