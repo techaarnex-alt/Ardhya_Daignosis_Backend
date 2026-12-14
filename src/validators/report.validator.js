@@ -13,6 +13,7 @@ const createReportSchema = Joi.object({
   testGroupIds: Joi.array().items(Joi.string().trim()).default([]),
   testIds: Joi.array().items(Joi.string().trim()).default([]),
   bookableTestIds: Joi.array().items(Joi.string().trim()).default([]),
+  cbcParameterIds: Joi.array().items(Joi.string().trim()).unique().min(1),
   tests: Joi.array().items(Joi.string().trim()).default([]),
   testGroups: Joi.array().items(Joi.string().trim()).default([]),
   feeOverride: Joi.number().min(0).allow(null),

@@ -1,4 +1,7 @@
 const TestGroup = require('../models/TestGroup');
+const { isCbc, bookingLocks } = require('./cbcBooking');
+const { snapshotConfigurations } = require('./parameterConfiguration.service');
+const { parameterId, referenceId } = require('./catalogueParameters.service');
 const Test = require('../models/Test');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
@@ -73,6 +76,20 @@ const getTestGroups = async (laboratoryId) => {
     };
   });
 
+  for (const group of groups) {
+    for (const test of group.tests || []) {
+      if (!test || !isCbc(test) || !test.parameters?.length) continue;
+      const rows = test.parameters.map((p) => ({
+        bookableTestId: referenceId(test.id || test._id),
+        parameterDefId: parameterId(p), testId: referenceId(p.testId), required: p.required,
+      }));
+      await snapshotConfigurations(laboratoryId, rows, null);
+      const locks = bookingLocks(rows);
+      test.parameters.forEach((p) => { p.bookingLock = locks.get(parameterId(p)) || ''; });
+      test.bookingLabel = 'Complete Blood Count (CBC)';
+      test.isCbc = true;
+    }
+  }
   return groups;
 };
 

@@ -11,6 +11,7 @@ const {
   parameterId,
 } = require('./catalogueParameters.service');
 const { hydrateCompatibleSpecimenContexts, isItemCompatibleWithSpecimenType } = require('../utils/specimenResolution');
+const { selectCbcParameters } = require('./cbcBooking');
 const { snapshotConfigurations, setObservedValue, recalculate } = require('./parameterConfiguration.service');
 const mongoose = require('mongoose');
 const Report = require('../models/Report');
@@ -534,6 +535,7 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
     }
 
     await snapshotConfigurations(laboratoryId, reportItems, session);
+    selectCbcParameters(data.cbcParameterIds, bookedServices, reportItems);
     const totalFee = data.feeOverride != null ? Math.max(0, Number(data.feeOverride)) : calculatedFee;
     const reportNumber = await generateReportNumber(laboratoryId, session);
     const today = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
