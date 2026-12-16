@@ -46,6 +46,7 @@ const updateResultsSchema = Joi.object({
 });
 
 const finalizeReportSchema = Joi.object({
+  allowPartial: Joi.boolean().strict().default(false),
   items: Joi.array().items(resultItemSchema).default([]),
   expectedVersion: Joi.number().integer(),
   reportedOn: Joi.string().trim().allow(''),
@@ -73,6 +74,8 @@ const queryReportSchema = Joi.object({
 });
 
 const updateReportSchema = Joi.object({
+  allowPartial: Joi.boolean().strict().default(false),
+  amendmentReason: Joi.string().trim().min(5).max(1000),
   amendFinalized: Joi.boolean(),
   status: Joi.string().valid(...Object.values(REPORT_STATUS)),
   sampleType: Joi.string().trim().allow(''),

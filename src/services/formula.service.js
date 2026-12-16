@@ -20,12 +20,15 @@ const calculate = (definition, inputs, { targetUnit, outputDecimalPlaces } = {})
   try {
     const { expression, rules } = validateDefinition(definition);
     const values = Object.create(null);
+    let missing;
     for (const dependency of definition.dependencies) {
       const { variable, requiredUnit, min, max, exclusiveMin } = dependency;
       const input = Object.hasOwn(inputs, variable) ? inputs[variable] : null;
       const raw = typeof input === 'object' && input !== null ? input.value : input;
       if (raw == null || (typeof raw === 'string' && !raw.trim())) {
-        throw new FormulaError('PENDING_INPUTS', 'Missing ' + variable + '.');
+        if (input && typeof input === 'object') convert(1, input.unit, requiredUnit, dependency);
+        missing ??= variable;
+        continue;
       }
       if (typeof raw !== 'number' && (typeof raw !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim()))) {
         throw new FormulaError('INVALID_INPUT', 'Invalid number for ' + variable + '.');
@@ -43,6 +46,10 @@ const calculate = (definition, inputs, { targetUnit, outputDecimalPlaces } = {})
         throw new FormulaError('INVALID_INPUT', 'Value outside approved limits for ' + variable + '.');
       }
       values[variable] = value;
+    }
+    if (missing) {
+      convertFormulaOutput(1, definition, targetUnit);
+      throw new FormulaError('PENDING_INPUTS', 'Missing ' + missing + '.');
     }
     for (const rule of rules) {
       const matches = evaluate(rule.tree, values);

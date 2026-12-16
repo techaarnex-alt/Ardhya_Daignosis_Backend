@@ -11,7 +11,7 @@ const {
   parameterId,
 } = require('./catalogueParameters.service');
 const { hydrateCompatibleSpecimenContexts, isItemCompatibleWithSpecimenType } = require('../utils/specimenResolution');
-const { selectCbcParameters } = require('./cbcBooking');
+const validateFinalResults = require('./finalResults');
 const { snapshotConfigurations, setObservedValue, recalculate } = require('./parameterConfiguration.service');
 const mongoose = require('mongoose');
 const Report = require('../models/Report');
@@ -29,6 +29,12 @@ const { logAuditEvent } = require('./audit.service');
 const { sortTestsByCatalogueOrder } = require('../utils/catalogueOrder');
 const { getLabCode, generateSequentialNumber } = require('../utils/labPrefix');
 const { buildCatalogueLabFilter } = require('../utils/catalogueLabScope');
+
+// Group nodes organize the catalogue. Only leaf observations receive result fields.
+function parameterLeaves(parameters) {
+  return parameters.flatMap((parameter) => Array.isArray(parameter?.parameters) && parameter.parameters.length
+    ? parameterLeaves(parameter.parameters) : [parameter]);
+}
 
 const generateReportNumber = async (laboratoryId, session = null) => {
   const labCode = await getLabCode(laboratoryId, session);
@@ -467,7 +473,7 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
         : t.testType || (Array.isArray(t.parameters) && t.parameters.length > 1 ? 'multi_parameter' : 'single_parameter');
 
       const params = Array.isArray(t.parameters) && t.parameters.length > 0
-        ? t.parameters
+        ? parameterLeaves(t.parameters)
         : [
             {
               id: String(t.id || t._id || serviceId),
@@ -477,7 +483,7 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
               unit: t.unit || '',
               referenceRange: t.referenceRange || '',
               inputType: t.inputType || 'numeric',
-              defaultResult: t.defaultResult || '',
+              defaultResult: t.defaultResult ?? '',
             },
           ];
 
@@ -526,7 +532,7 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
           testType,
           inputType: p.inputType || t.inputType || 'numeric',
           optional: Boolean(p.optional),
-          value: p.defaultResult || '',
+          value: p.defaultResult ?? '',
           isOutOfRange: false,
           remark: '',
           displayOrder: reportItems.length,
@@ -535,7 +541,6 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
     }
 
     await snapshotConfigurations(laboratoryId, reportItems, session);
-    selectCbcParameters(data.cbcParameterIds, bookedServices, reportItems);
     const totalFee = data.feeOverride != null ? Math.max(0, Number(data.feeOverride)) : calculatedFee;
     const reportNumber = await generateReportNumber(laboratoryId, session);
     const today = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
@@ -742,12 +747,14 @@ const getFormulaPreviews = async (laboratoryId, reportId) => {
   return configurations.getFormulaPreviews(laboratoryId, report.items);
 };
 
-const previewResults = async (laboratoryId, reportId, inputs) => {
+const previewResults = async (laboratoryId, reportId, inputs, actor) => {
   const report = await Report.findOne({ _id: reportId, laboratoryId });
   if (!report) throw ApiError.notFound('Report not found.');
-  requireDraft(report);
-  hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(null, report, laboratoryId));
-  applyObservations(report, inputs);
+  if (report.status !== REPORT_STATUS.FINAL || ![ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST].includes(actor?.role)) {
+    requireDraft(report);
+  }
+  hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
+  applyObservations(report, inputs, actor);
   return report.items;
 };
 
@@ -856,25 +863,6 @@ const updateResults = async (laboratoryId, reportId, itemsInput = [], actor = nu
   return report;
 };
 
-const validateFinalResults = (report) => {
-  const optionalUnresolved = report.items.filter((item) => item.optional && item.formulaSnapshot && !String(item.value ?? '').trim());
-  if (optionalUnresolved.some((item) => !String(item.remark ?? '').trim())) {
-    throw ApiError.badRequest('Record a reason in the remarks for each unresolved optional calculation before finalizing.');
-  }
-  const missingItems = report.items.filter((item) => !item.optional && !String(item.value ?? '').trim());
-  if (missingItems.length > 0) {
-    const missingNames = missingItems.map((item) => item.testNameSnapshot);
-    const calculationIssues = missingItems.filter((item) => item.formulaSnapshot || item.resultConfig?.control === 'calculated')
-      .map((item) => item.testNameSnapshot + ' (' + (item.calculation?.message || 'Approved calculation is unavailable') + ')');
-    throw new ApiError(
-      400,
-      `Cannot finalize report: Missing required results for ${missingNames.join(', ')}.` +
-        (calculationIssues.length ? ' Calculation details: ' + calculationIssues.join(' ') : ''),
-      ERROR_CODES.INCOMPLETE_REPORT,
-      { missingTests: missingNames }
-    );
-  }
-};
 
 const updateReport = async (laboratoryId, id, data, actor = null, req = null) => {
   const query = mongoose.isValidObjectId(id)
@@ -895,6 +883,9 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
   if (amending) {
     if (![ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST].includes(actor?.role)) {
       throw ApiError.forbidden('Only an administrator or pathologist can edit a finalized report.');
+    }
+    if (!data.amendmentReason?.trim() || data.amendmentReason.trim().length < 5) {
+      throw ApiError.badRequest('Provide a clinical amendment reason of at least 5 characters.');
     }
     if (data.expectedVersion == null) throw ApiError.conflict('Refresh the report before editing.');
   } else {
@@ -950,7 +941,7 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
   if ((data.items || data.tests)?.length && ![ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST, ROLES.TECHNICIAN].includes(actor?.role)) {
     throw ApiError.forbidden('This role cannot edit clinical observations.');
   }
-  if (data.sampleType !== undefined || data.collectedOn !== undefined) {
+  if (report.sampleType !== beforeJson.sampleType || report.collectedOn !== beforeJson.collectedOn) {
     for (const item of report.items) {
       if (String(item.specimenContext?.method || '').startsWith('sample-collection:')) {
         item.specimenContext = undefined;
@@ -960,7 +951,7 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
   hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
   applyObservations(report, data.items || data.tests || [], actor);
   if (amending) {
-    validateFinalResults(report);
+    validateFinalResults(report, data.allowPartial === true);
     const { finalizedRevisions, ...previousRevision } = beforeJson;
     report.finalizedRevisions.push(previousRevision);
     report.finalisedAt = new Date();
@@ -997,6 +988,7 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
     actorRole: actor?.role,
     entityType: 'Report',
     entityId: report._id,
+    reason: amending ? data.amendmentReason : undefined,
     action: amending ? 'AMEND_FINALIZED' : 'UPDATE',
     beforeJson,
     afterJson: report.toObject(),
@@ -1024,7 +1016,8 @@ const finalizeReport = async (laboratoryId, reportId, data = {}, actor = null, r
     throw ApiError.conflict('Report is already finalised');
   }
 
-  if (data.expectedVersion && report.version !== data.expectedVersion) {
+  if (data.allowPartial && data.expectedVersion == null) throw ApiError.conflict('Refresh the report before partial finalisation.');
+  if (data.expectedVersion != null && report.version !== data.expectedVersion) {
     throw ApiError.conflict(
       `Report version conflict. Expected version ${data.expectedVersion}, but current is ${report.version}`
     );
@@ -1033,7 +1026,7 @@ const finalizeReport = async (laboratoryId, reportId, data = {}, actor = null, r
   const beforeJson = report.toObject();
   hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
   applyObservations(report, data.items || [], actor);
-  validateFinalResults(report);
+  validateFinalResults(report, data.allowPartial === true);
 
   report.$where = { status: report.status };
   report.status = REPORT_STATUS.FINAL;
@@ -1086,10 +1079,10 @@ const reopenReport = async (laboratoryId, reportId, { reason }, actor = null, re
   const beforeJson = report.toObject();
 
   report.status = REPORT_STATUS.DRAFT;
-  report.finalizedRevisions.push({
-    version: report.version, reportedOn: report.reportedOn, finalisedAt: report.finalisedAt,
-    finalisedBy: report.finalisedBy, items: report.items.map((item) => item.toObject()), calculationInputs: report.calculationInputs,
-  });
+  const { finalizedRevisions, ...revision } = beforeJson;
+  report.finalizedRevisions.push(revision);
+  report.finalResultIds = undefined;
+  report.isPartial = false;
   report.reopenedAt = new Date();
   report.reopenedBy = actor?._id || null;
   report.reopenReason = reason.trim();

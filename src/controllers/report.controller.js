@@ -93,7 +93,7 @@ const reorderReportItems = catchAsync(async (req, res) => {
 });
 
 const previewResults = catchAsync(async (req, res) => {
-  const items = await reportService.previewResults(req.laboratoryId, req.params.id, req.body.items);
+  const items = await reportService.previewResults(req.laboratoryId, req.params.id, req.body.items, req.user);
   return sendSuccess(res, 200, 'Results preview', items);
 });
 

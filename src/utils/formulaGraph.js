@@ -52,15 +52,13 @@ function calculateReport(report) {
           (candidate.reportId && row.reportId ? String(candidate.reportId) === String(row.reportId) : true));
         const hasExactBooked = binding.sourceType !== 'required-measurement' &&
           report.items.some((candidate) => sameScope(candidate) && selectorMatches(binding, candidate));
-        const matches = binding.sourceType === 'required-measurement' ? [] : report.items.filter((candidate) =>
+        const booked = binding.sourceType === 'required-measurement' ? [] : report.items.filter((candidate) =>
           sameScope(candidate) &&
-          (candidate.formulaSnapshot || String(candidate.value ?? '').trim() !== '') &&
           (hasExactBooked ? selectorMatches(binding, candidate) : clinicalIdentityMatches(binding, candidate, dependency)));
-        const bookedWithoutValue = !matches.length && binding.sourceType !== 'required-measurement' && (hasExactBooked ||
-          report.items.some((candidate) => sameScope(candidate) && clinicalIdentityMatches(binding, candidate, dependency)));
         const selected = row.calculationSourceSelections?.[dependency.variable];
-        const compatible = selected ? matches.filter((candidate) => rowKey(candidate) === selected) : matches;
-        if (selected && !compatible.length) {
+        const candidates = selected ? booked.filter((candidate) => rowKey(candidate) === selected) : booked;
+        const compatible = candidates.filter((candidate) => candidate.formulaSnapshot || String(candidate.value ?? '').trim());
+        if (selected && !candidates.length) {
           dependencyIssues.push({ variable: dependency.variable, message: 'Previously selected observation is unavailable for ' + label + '.' });
           continue;
         }
@@ -88,8 +86,12 @@ function calculateReport(report) {
           sourceIds[dependency.variable] = String(evidence._id);
           values[dependency.variable] = { value: evidence.value, unit: evidence.unit,
             label: binding.sourceName, parameterId: binding.parameterId || binding.masterTestId };
-        } else if (bookedWithoutValue) {
-          dependencyIssues.push({ variable: dependency.variable, message: 'Enter ' + label + ' in Result Entry.' });
+        } else if (candidates.length === 1) {
+          const [candidate] = candidates;
+          sourceIds[dependency.variable] = rowKey(candidate);
+          values[dependency.variable] = { value: candidate.value, unit: candidate.unitSnapshot, label, parameterId: candidate.parameterDefId };
+        } else if (candidates.length > 1) {
+          dependencyIssues.push({ variable: dependency.variable, ambiguous: true, message: 'Ambiguous dependency for ' + label + '.' });
         } else {
           dependencyIssues.push({ variable: dependency.variable, message: 'Waiting for a booked measurement with matching specimen details for ' + label + '.' });
         }
