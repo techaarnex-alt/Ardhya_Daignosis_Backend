@@ -38,7 +38,16 @@ const resultItemSchema = Joi.object({
   remark: Joi.string().trim().allow(''),
 });
 
+const interpretationUpdates = Joi.array().max(100).unique('reportItemId').items(Joi.object({
+  reportItemId: Joi.string().hex().length(24).required(),
+  value: Joi.string().allow('').max(200000).required(),
+  contentFormat: Joi.string().valid('plain', 'html').required(),
+  showTextRemark: Joi.boolean().strict().required(),
+  reviewed: Joi.boolean().strict().required(),
+}));
+
 const updateResultsSchema = Joi.object({
+  interpretations: interpretationUpdates,
   expectedVersion: Joi.number().integer().positive(),
   items: Joi.array().items(resultItemSchema).required().messages({
     'any.required': 'Results items array is required',
@@ -46,6 +55,7 @@ const updateResultsSchema = Joi.object({
 });
 
 const finalizeReportSchema = Joi.object({
+  interpretations: interpretationUpdates,
   allowPartial: Joi.boolean().strict().default(false),
   items: Joi.array().items(resultItemSchema).default([]),
   expectedVersion: Joi.number().integer(),
@@ -64,6 +74,7 @@ const documentRequestSchema = Joi.object({
 });
 
 const queryReportSchema = Joi.object({
+  outstandingOnly: Joi.boolean(),
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(20),
   status: Joi.string().valid(...Object.values(REPORT_STATUS)),
@@ -74,6 +85,7 @@ const queryReportSchema = Joi.object({
 });
 
 const updateReportSchema = Joi.object({
+  interpretations: interpretationUpdates,
   allowPartial: Joi.boolean().strict().default(false),
   amendmentReason: Joi.string().trim().min(5).max(1000),
   amendFinalized: Joi.boolean(),

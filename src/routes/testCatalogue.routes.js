@@ -3,6 +3,22 @@ const router = express.Router();
 const testCatalogueController = require('../controllers/testCatalogue.controller');
 const { authenticate, authorize } = require('../middlewares/auth');
 const { ROLES } = require('../constants/roles');
+const catchAsync = require('../utils/catchAsync');
+const { sendSuccess } = require('../utils/response');
+const ApiError = require('../utils/ApiError');
+const { master } = require('../services/interpretations');
+
+const interpretationPath = '/tests/:testId/interpretations';
+const interpretationRoles = authorize(ROLES.ADMINISTRATOR, ROLES.PATHOLOGIST);
+router.get(interpretationPath, authenticate, interpretationRoles, catchAsync(async (req, res) => {
+  const defaults = await master(req.laboratoryId, req.params.testId);
+  return sendSuccess(res, 200, 'Interpretation defaults retrieved', defaults);
+}));
+router.put(interpretationPath, authenticate, interpretationRoles, catchAsync(async (req, res) => {
+  if (!req.body) throw ApiError.badRequest('Interpretation defaults are required.');
+  const defaults = await master(req.laboratoryId, req.params.testId, req.body);
+  return sendSuccess(res, 200, 'Interpretation defaults saved', defaults);
+}));
 
 // Categories overview & dynamic counts
 router.get('/categories', authenticate, testCatalogueController.getCategories);

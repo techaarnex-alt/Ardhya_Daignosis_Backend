@@ -5,7 +5,7 @@ const Patient = require('../models/Patient');
 const Report = require('../models/Report');
 const ApiError = require('../utils/ApiError');
 const ERROR_CODES = require('../constants/errorCodes');
-const { INVOICE_STATUS } = require('../constants/status');
+const { INVOICE_STATUS, PAYMENT_METHODS } = require('../constants/status');
 const { logAuditEvent } = require('./audit.service');
 const { getLabCode, generateSequentialNumber } = require('../utils/labPrefix');
 
@@ -26,6 +26,17 @@ const getInvoices = async (laboratoryId, query = {}) => {
   }
   if (query.patientId) {
     filter.patientId = query.patientId;
+  }
+  if (query.paymentMethod) {
+    const paymentMethod = query.paymentMethod === PAYMENT_METHODS.CASH
+      ? { $in: [PAYMENT_METHODS.CASH, '', null] }
+      : query.paymentMethod;
+    const matchingReports = await Report.find({
+      laboratoryId,
+      paymentMethod,
+      ...(query.reportId && { _id: query.reportId }),
+    }).select('_id').lean();
+    filter.reportId = { $in: matchingReports.map(report => report._id) };
   }
   if (query.search && query.search.trim()) {
     const searchRegex = new RegExp(escapeRegex(query.search.trim()), 'i');
@@ -57,7 +68,7 @@ const getInvoices = async (laboratoryId, query = {}) => {
     Invoice.find(filter)
       .populate('patientId', 'patientNumber title name mobile age ageUnit gender address')
       .populate('reportId', 'reportNumber fee discount paid paymentMethod status createdAt reportedOn testGroupNames patientSnapshot bookedServices')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),

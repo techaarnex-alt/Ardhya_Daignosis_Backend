@@ -12,6 +12,7 @@ const {
 } = require('./catalogueParameters.service');
 const { hydrateCompatibleSpecimenContexts, isItemCompatibleWithSpecimenType } = require('../utils/specimenResolution');
 const validateFinalResults = require('./finalResults');
+const interpretations = require('./interpretations');
 const { snapshotConfigurations, setObservedValue, recalculate } = require('./parameterConfiguration.service');
 const mongoose = require('mongoose');
 const Report = require('../models/Report');
@@ -103,6 +104,12 @@ const getReports = async (laboratoryId, query = {}) => {
   const skip = (page - 1) * limit;
 
   const filter = { laboratoryId };
+  if (query.outstandingOnly) {
+    filter.$expr = { $gt: [
+      { $ifNull: ['$fee', 0] },
+      { $add: [{ $ifNull: ['$discount', 0] }, { $ifNull: ['$paid', 0] }] },
+    ] };
+  }
 
   if (query.status) {
     filter.status = query.status;
@@ -121,11 +128,12 @@ const getReports = async (laboratoryId, query = {}) => {
   }
 
   if (query.search) {
-    const searchRegex = new RegExp(query.search.trim(), 'i');
+    const searchRegex = new RegExp(query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     filter.$or = [
       { reportNumber: searchRegex },
       { 'patientSnapshot.name': searchRegex },
       { 'patientSnapshot.patientNumber': searchRegex },
+      { 'patientSnapshot.mobile': searchRegex },
     ];
   }
 
@@ -428,6 +436,8 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
     // 4. Validate clinical status, orderable status, and rates
     const bookedServices = [];
     const reportItems = [];
+    const reportNotes = [];
+    const noteDefaults = await interpretations.defaultsFor(laboratoryId, session);
     const newReportId = new mongoose.Types.ObjectId();
     let calculatedFee = 0;
     const groupNamesSet = new Set();
@@ -472,7 +482,8 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
         ? 'panel'
         : t.testType || (Array.isArray(t.parameters) && t.parameters.length > 1 ? 'multi_parameter' : 'single_parameter');
 
-      const params = Array.isArray(t.parameters) && t.parameters.length > 0
+      const only = !t.parameters?.length && noteDefaults[interpretations.keyFor(t.id || t._id)]?.interpretationOnly;
+      const params = only ? [] : Array.isArray(t.parameters) && t.parameters.length > 0
         ? parameterLeaves(t.parameters)
         : [
             {
@@ -498,6 +509,7 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
         parameterCount: params.length,
         parameterDefIds: params.map(parameterId),
       });
+      reportNotes.push(...interpretations.snapshots(noteDefaults, bookedServices.at(-1)));
 
       const [masters, mastersByName] = await Promise.all([
         loadLinkedMasters(laboratoryId, params.map((parameter) => parameter?.testId), session),
@@ -599,6 +611,7 @@ const createReport = async (laboratoryId, data, actor = null, req = null, parent
           hasCustomItemOrder: false,
           bookedServices,
           items: reportItems,
+          interpretations: reportNotes,
         },
       ],
       { session }
@@ -846,6 +859,7 @@ const updateResults = async (laboratoryId, reportId, itemsInput = [], actor = nu
   const beforeJson = report.toObject();
   hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
   applyObservations(report, items, actor);
+  interpretations.applyNotes(report, itemsInput.interpretations, itemsInput.expectedVersion);
   await saveReportRevision(report);
 
   await logAuditEvent({
@@ -950,6 +964,8 @@ const updateReport = async (laboratoryId, id, data, actor = null, req = null) =>
   }
   hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
   applyObservations(report, data.items || data.tests || [], actor);
+  if (data.interpretations?.length && actor?.role === ROLES.RECEPTIONIST) throw ApiError.forbidden('You cannot edit clinical interpretations.');
+  interpretations.applyNotes(report, data.interpretations, data.expectedVersion);
   if (amending) {
     validateFinalResults(report, data.allowPartial === true);
     const { finalizedRevisions, ...previousRevision } = beforeJson;
@@ -1026,6 +1042,7 @@ const finalizeReport = async (laboratoryId, reportId, data = {}, actor = null, r
   const beforeJson = report.toObject();
   hydrateCompatibleSpecimenContexts(report, actorObjectIdFor(actor, report, laboratoryId));
   applyObservations(report, data.items || [], actor);
+  interpretations.applyNotes(report, data.interpretations, data.expectedVersion);
   validateFinalResults(report, data.allowPartial === true);
 
   report.$where = { status: report.status };

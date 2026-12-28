@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const laboratorySchema = new mongoose.Schema(
   {
+    interpretationDefaults: { type: mongoose.Schema.Types.Mixed, select: false },
     name: {
       type: String,
       required: [true, 'Laboratory name is required'],

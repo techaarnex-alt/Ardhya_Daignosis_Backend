@@ -97,6 +97,19 @@ const reportSchema = new mongoose.Schema(
       default: [],
     },
     items: [reportItemSchema],
+    interpretations: [{
+      bookedServiceId: String,
+      bookableTestId: String,
+      serviceName: String,
+      templateId: String,
+      heading: String,
+      order: Number,
+      value: String,
+      contentFormat: { type: String, enum: ['plain', 'html'] },
+      visible: Boolean,
+      reviewed: Boolean,
+      edited: Boolean,
+    }],
     calculationInputs: {
       type: [new mongoose.Schema({
         outputItemId: { type: mongoose.Schema.Types.ObjectId, required: true },
